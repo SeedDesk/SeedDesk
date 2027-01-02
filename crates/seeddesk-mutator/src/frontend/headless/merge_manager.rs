@@ -268,6 +268,7 @@ impl HeadlessMutator {
             codex,
             claude: absent.join("claude"),
             gemini: absent.join("agy"),
+            pi: absent.join("pi"),
             rediscover: false,
         };
         let mut hosted =

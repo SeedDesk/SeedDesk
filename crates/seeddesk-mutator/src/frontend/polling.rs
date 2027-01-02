@@ -697,6 +697,7 @@ impl Mutator {
                                 super::scheduler_feed::show_flake_run(flake, live.as_ref());
                             }
                             shared.provider_account = snapshot.provider_account;
+                            shared.pi_models = snapshot.pi_models;
                             shared.quarantine = snapshot.quarantine;
                             shared.questions = snapshot.questions;
                             shared.held_questions = snapshot.held_questions;
@@ -1134,6 +1135,7 @@ impl Mutator {
                     | ChatHostWireCommand::WindowControl { .. }
                     | ChatHostWireCommand::FlakeSignOff { .. }
                     | ChatHostWireCommand::SoakDecision { .. }
+                    | ChatHostWireCommand::SetPiModel { .. }
             );
             if !settle_frontend_host_operation(
                 &mut shared.pending_host_operations,
@@ -1530,6 +1532,11 @@ impl Mutator {
                         reread_whole_host_account(shared);
                         self.notice = None;
                     }
+                    ChatHostWireCommand::SetPiModel { provider, model_id } => {
+                        shared.probe_requested = true;
+                        self.notice = None;
+                        self.adopt_accepted_pi_model(index, &provider, &model_id);
+                    }
                     ChatHostWireCommand::Stop | ChatHostWireCommand::CoordinatorStop { .. } => {
                         project_accepted_frontend_stop(&mut self.chats[index], &result.request_id);
                         let _ = diagnostic_line(format!(
@@ -1611,6 +1618,7 @@ impl Mutator {
                 ChatHostWireCommand::WithdrawQueued { .. } => "delete of a queued message",
                 ChatHostWireCommand::VmControl { .. } => "VM decision",
                 ChatHostWireCommand::CoordinatorDecision { .. } => "coordinator decision",
+                ChatHostWireCommand::SetPiModel { .. } => "Pi model change",
                 ChatHostWireCommand::KeepGoingMerge { .. } => "Keep Going merge",
                 ChatHostWireCommand::VmScreen => "picture of the VM",
                 ChatHostWireCommand::WindowControl { .. } => "window control",
@@ -2979,6 +2987,9 @@ impl Mutator {
             // landed does not hold yet.
             if entry.chat.order.is_none() {
                 entry.chat.order = self.chats[index].chat.order;
+            }
+            if entry.shared.pi_model_choice.is_none() {
+                entry.shared.pi_model_choice = self.chats[index].shared.pi_model_choice.clone();
             }
             // A new chat's reader has been in it since the press, and what
             // they wrote there belongs to the saved chat.

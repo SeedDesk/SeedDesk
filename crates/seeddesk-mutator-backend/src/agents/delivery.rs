@@ -243,6 +243,37 @@ pub fn claude_lifecycle_state_evidence(state: &str) -> ProviderDeliveryEvidence 
     }
 }
 
+/// Pi RPC prompt responses carry the command and request id, and `success`
+/// says whether Pi accepted the prompt before starting or queueing it.
+pub fn pi_delivery_evidence(
+    prompt_request_id: Option<&str>,
+    pending_steer_request_id: Option<&str>,
+    disposition: Option<MessageDisposition>,
+    message: &Value,
+) -> ProviderDeliveryEvidence {
+    if message.get("type").and_then(Value::as_str) != Some("response")
+        || message.get("command").and_then(Value::as_str) != Some("prompt")
+    {
+        return ProviderDeliveryEvidence::None;
+    }
+    let Some(id) = message.get("id").and_then(Value::as_str) else {
+        return ProviderDeliveryEvidence::None;
+    };
+    let is_steer = pending_steer_request_id == Some(id);
+    let is_prompt = prompt_request_id == Some(id);
+    if !is_steer && !is_prompt {
+        return ProviderDeliveryEvidence::None;
+    }
+    if message.get("success").and_then(Value::as_bool) == Some(true) {
+        return ProviderDeliveryEvidence::Accepted;
+    }
+    if is_steer || disposition == Some(MessageDisposition::Steer) {
+        ProviderDeliveryEvidence::SteerRefused
+    } else {
+        ProviderDeliveryEvidence::SubmitRefused
+    }
+}
+
 /// Durable state of the oldest provider-bound operation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

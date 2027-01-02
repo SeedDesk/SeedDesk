@@ -16,6 +16,10 @@ pub struct ModelPalette {
     /// The accent retained for existing themes and retired Cursor chat records.
     pub cursor: Color,
     pub gemini: Color,
+    /// The accent of a chat answered by Pi on the person's own
+    /// OpenAI-compatible endpoint.
+    #[serde(default = "default_pi")]
+    pub pi: Color,
     /// What marks Daybreak Blue: the badge on an account with confirmed
     /// Blue access, and a Blue model's picker tile and chat card line.
     pub daybreak_blue: Color,
@@ -32,9 +36,14 @@ impl ModelPalette {
         claude: Color::rgb(239, 145, 109),
         cursor: Color::rgb(113, 170, 255),
         gemini: Color::rgb(233, 196, 106),
+        pi: Color::rgb(180, 215, 90),
         daybreak_blue: Color::rgb(111, 207, 255),
         mythos: Color::rgb(255, 159, 198),
     };
+}
+
+fn default_pi() -> Color {
+    Color::rgb(180, 215, 90)
 }
 
 const PROVIDERS: &[&str] = &[
@@ -42,6 +51,7 @@ const PROVIDERS: &[&str] = &[
     "mutator.models.claude",
     "mutator.models.cursor",
     "mutator.models.gemini",
+    "mutator.models.pi",
 ];
 
 const ALL_MODELS: &[&str] = &[
@@ -50,6 +60,7 @@ const ALL_MODELS: &[&str] = &[
     "mutator.models.claude",
     "mutator.models.cursor",
     "mutator.models.gemini",
+    "mutator.models.pi",
 ];
 
 pub(in crate::appearance::theme) const PAIR_GROUPS: &[PairGroup] = &[
@@ -110,5 +121,6 @@ pub(in crate::appearance::theme) const DISTINCT: &[Distinct] = &[Distinct {
         "mutator.models.claude",
         "mutator.models.cursor",
         "mutator.models.gemini",
+        "mutator.models.pi",
     ],
 }];

@@ -23,6 +23,7 @@ impl ChatHostRuntime {
 
 fn running_provider_account(client: &AgentClient) -> Option<ChatHostAccountWire> {
     let (provider, account) = match client {
+        AgentClient::Pi(_) => return None,
         AgentClient::Codex(client) => client
             .account
             .as_ref()

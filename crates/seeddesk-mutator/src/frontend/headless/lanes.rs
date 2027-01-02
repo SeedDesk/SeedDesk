@@ -12,6 +12,7 @@ use crate::frontend::changed_files::{
     ChangedFilesOperation, ChangedFilesOperationRequest, ChangedFilesOperationResult,
 };
 use crate::frontend::filesystem::{Completion, Filesystem, FilesystemExecutor};
+use crate::frontend::pi_models::PiModelsRead;
 use crate::frontend::restart::{RestartBuildResult, RestartRequestResult};
 use crate::frontend::runtime::{mutator_ui_turn, MutatorTurn};
 use crate::frontend::state::{
@@ -72,7 +73,8 @@ pub(crate) const FREE: &[(&str, &str)] = &[
          mutator-chat-store-observation, mutator-workspace-observation, \
          mutator-shared-workspace-observation, mutator-workspace-cleanup-*, \
          mutator-restart-probe, mutator-generation-probe, mutator-restart-request, \
-         mutator-restart-build, mutator-clipboard-reader, mutator-file-drop-reader",
+         mutator-restart-build, mutator-pi-models, mutator-clipboard-reader, \
+         mutator-file-drop-reader",
         "they start where the window's own code starts them, which nothing outside that \
          code can hold, and run until they answer. Their answers are lanes: an answer waits \
          in its lane until the test delivers it, and a lane waits its threads out when the \
@@ -156,12 +158,14 @@ pub(crate) enum Lane {
     GenerationProbe,
     RestartRequest,
     RestartBuild,
+    /// `mutator-pi-models`: the models Pi lists.
+    PiModels,
     Pastes,
     Drops,
 }
 
 impl Lane {
-    pub(crate) const ALL: [Self; 15] = [
+    pub(crate) const ALL: [Self; 16] = [
         Self::Filesystem,
         Self::Drafts,
         Self::ChatStorage,
@@ -175,6 +179,7 @@ impl Lane {
         Self::GenerationProbe,
         Self::RestartRequest,
         Self::RestartBuild,
+        Self::PiModels,
         Self::Pastes,
         Self::Drops,
     ];
@@ -194,6 +199,7 @@ impl Lane {
             Self::GenerationProbe => "mutator-generation-probe",
             Self::RestartRequest => "mutator-restart-request",
             Self::RestartBuild => "mutator-restart-build",
+            Self::PiModels => "mutator-pi-models",
             Self::Pastes => "mutator-clipboard-reader",
             Self::Drops => "mutator-file-drop-reader",
         }
@@ -247,6 +253,7 @@ pub(super) struct Lanes {
     generation_probe: ReplyLane<ActiveGenerationProbeResult>,
     restart_request: ReplyLane<RestartRequestResult>,
     restart_build: ReplyLane<RestartBuildResult>,
+    pi_models: ReplyLane<PiModelsRead>,
     pastes: ReplyLane<ClipboardPaste>,
     drops: SyncReplyLane<FileDropTransfer>,
 }
@@ -331,6 +338,13 @@ impl Lanes {
                 None,
                 |w| (&mut w.restart_build_sender, &mut w.restart_build_receiver),
                 |_| "restart-build".to_owned(),
+            ),
+            pi_models: ReplyLane::install(
+                Lane::PiModels,
+                w,
+                None,
+                |w| (&mut w.pi_models_sender, &mut w.pi_models_receiver),
+                |_| "pi-models".to_owned(),
             ),
             pastes: ReplyLane::install(
                 Lane::Pastes,
@@ -421,6 +435,7 @@ impl Lanes {
             Lane::GenerationProbe => Some(&mut self.generation_probe),
             Lane::RestartRequest => Some(&mut self.restart_request),
             Lane::RestartBuild => Some(&mut self.restart_build),
+            Lane::PiModels => Some(&mut self.pi_models),
             Lane::Pastes => Some(&mut self.pastes),
             Lane::Drops => Some(&mut self.drops),
             _ => None,
@@ -436,6 +451,7 @@ impl Lanes {
             Lane::GenerationProbe => Some(&self.generation_probe),
             Lane::RestartRequest => Some(&self.restart_request),
             Lane::RestartBuild => Some(&self.restart_build),
+            Lane::PiModels => Some(&self.pi_models),
             Lane::Pastes => Some(&self.pastes),
             Lane::Drops => Some(&self.drops),
             _ => None,
@@ -1071,6 +1087,7 @@ fn poll(lane: Lane, mutator: &mut Mutator) {
         Lane::GenerationProbe => mutator.refresh_active_generation(),
         Lane::RestartRequest => mutator.poll_restart_request(),
         Lane::RestartBuild => mutator.poll_restart_build(),
+        Lane::PiModels => mutator.poll_pi_models(),
         Lane::Pastes => mutator.poll_pastes(),
         Lane::Drops => mutator.poll_file_drops(),
     }

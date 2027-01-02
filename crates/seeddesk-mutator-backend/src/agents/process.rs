@@ -1,5 +1,8 @@
 use super::{
-    diagnostics::{fence_agent_diagnostics, run_agent_diagnostic_reader, AgentDiagnosticRecord},
+    diagnostics::{
+        fence_agent_diagnostics, run_agent_diagnostic_reader_keeping, AgentDiagnosticRecord,
+        KeptStartupStderr,
+    },
     events::{
         agent_event_capacity, agent_event_channel, AgentEvent, AgentEventReceiver,
         AgentEventReservation, MAX_QUEUED_AGENT_WRITES,
@@ -58,6 +61,9 @@ pub struct AgentProcess {
     output_pipes: Vec<u64>,
     output_readers: Vec<SharedOutputPipe>,
     startup_lease: Option<ChatProcessLease>,
+    /// The beginning of what the process wrote to stderr, for a provider that says only there
+    /// why it could not start.
+    kept_stderr: Option<Arc<KeptStartupStderr>>,
     /// When escaped holders were last looked for; the scan reads every
     /// process's descriptors, so a stop polled every few milliseconds repeats
     /// it only every [`ESCAPED_HOLDER_SCAN_INTERVAL`].
@@ -485,12 +491,43 @@ pub fn read_bounded_agent_line<R: BufRead>(
     }
 }
 
+/// How much of an oversized frame's beginning names its record.
+const FRAME_HEAD_BYTES: usize = 64;
+
+/// Whether an oversized frame may be dropped instead of ending the chat, judged by its first
+/// [`FRAME_HEAD_BYTES`]. Pi's `agent_end` repeats every message of the finished run, pictures
+/// included, and carries nothing the earlier records have not.
+fn oversized_frame_is_redundant(backend: Backend, head: &[u8]) -> bool {
+    backend == Backend::Pi && head.starts_with(br#"{"type":"agent_end""#)
+}
+
+/// Reads past the rest of the current frame, its newline included.
+fn skip_agent_frame<R: BufRead>(reader: &mut R) -> io::Result<()> {
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "agent protocol frame ended without a newline",
+            ));
+        }
+        let newline = available.iter().position(|byte| *byte == b'\n');
+        let take = newline.map_or(available.len(), |index| index + 1);
+        reader.consume(take);
+        if newline.is_some() {
+            return Ok(());
+        }
+    }
+}
+
 /// Reserve full frame budget only once bytes are readable so silent pipes hold nothing and partial
-/// reads cannot deadlock.
+/// reads cannot deadlock. An oversized frame is an error unless it repeats what `backend` already
+/// reported; such a frame is skipped and the next one read.
 pub fn read_bounded_agent_line_reserved<R: BufRead>(
     reader: &mut R,
     line: &mut Vec<u8>,
     limit: usize,
+    backend: Backend,
 ) -> io::Result<Option<AgentEventReservation>> {
     line.clear();
     let mut reservation: Option<AgentEventReservation> = None;
@@ -513,6 +550,20 @@ pub fn read_bounded_agent_line_reserved<R: BufRead>(
             io::Error::new(io::ErrorKind::InvalidData, "agent message size overflowed")
         })?;
         if next_len > limit {
+            let head: Vec<u8> = line
+                .iter()
+                .chain(available)
+                .take(FRAME_HEAD_BYTES)
+                .copied()
+                .collect();
+            if oversized_frame_is_redundant(backend, &head) {
+                skip_agent_frame(reader)?;
+                // The next frame can be a long time coming: hold neither the memory nor the
+                // shared budget of the dropped one until then.
+                *line = Vec::new();
+                reservation = None;
+                continue;
+            }
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("agent message exceeded {limit} bytes"),
@@ -649,16 +700,23 @@ impl AgentProcess {
                 .try_clone()
                 .with_context(|| format!("clone {label} diagnostic turn fence"))?;
             let diagnostic_sender = sender.clone();
+            let kept_stderr =
+                (backend == Backend::Pi).then(|| Arc::new(KeptStartupStderr::default()));
+            let diagnostic_kept = kept_stderr.clone();
+            // Both threads below can notice a failed start first.
+            let writer_stderr = kept_stderr.clone();
+            let ended_stderr = kept_stderr.clone();
             thread::Builder::new()
                 .name(format!("mutator-{}-diagnostics", backend.diagnostic_name()))
                 .spawn(move || {
-                    run_agent_diagnostic_reader(
+                    run_agent_diagnostic_reader_keeping(
                         diagnostics,
                         diagnostic_reader_control,
                         diagnostic_reader_acknowledgement,
                         backend,
                         diagnostic_sender,
                         diagnostic_record,
+                        diagnostic_kept,
                     );
                 })
                 .with_context(|| format!("start {label} diagnostic reader"))?;
@@ -675,6 +733,9 @@ impl AgentProcess {
                             write_agent_request(&mut input, &write.bytes)
                         })();
                         if let Err(error) = result {
+                            if let Some(stderr) = &writer_stderr {
+                                stderr.wait_ended();
+                            }
                             let _ = writer_sender.send(AgentEvent::Failed(format!(
                                 "write {label} stream: {error:#}"
                             )));
@@ -701,8 +762,12 @@ impl AgentProcess {
                             &mut reader,
                             &mut line,
                             MAX_AGENT_STREAM_FRAME_BYTES,
+                            backend,
                         ) {
                             Ok(None) => {
+                                if let Some(stderr) = &ended_stderr {
+                                    stderr.wait_ended();
+                                }
                                 let _ = sender.send(AgentEvent::Ended);
                                 return;
                             }
@@ -743,9 +808,15 @@ impl AgentProcess {
                     }
                 })
                 .with_context(|| format!("start {label} reader"))?;
-            Ok((write_sender, events, output_pipes, output_readers))
+            Ok((
+                write_sender,
+                events,
+                output_pipes,
+                output_readers,
+                kept_stderr,
+            ))
         })();
-        let (write_sender, events, output_pipes, output_readers) = match setup {
+        let (write_sender, events, output_pipes, output_readers, kept_stderr) = match setup {
             Ok(ready) => ready,
             Err(error) => {
                 return match starting.cleanup() {
@@ -774,8 +845,15 @@ impl AgentProcess {
             output_pipes,
             output_readers,
             startup_lease,
+            kept_stderr,
             escaped_holders_scanned_at: None,
         })
+    }
+
+    /// Why the process says it could not start, from its stderr. Complete once
+    /// [`AgentEvent::Ended`] arrived; `None` for a provider whose stderr is not kept.
+    pub(in crate::agents) fn startup_reason(&self) -> Option<String> {
+        self.kept_stderr.as_ref()?.reason()
     }
 
     pub(in crate::agents) fn send(&mut self, message: &Value) -> Result<()> {

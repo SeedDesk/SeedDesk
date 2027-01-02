@@ -1430,6 +1430,15 @@ impl Mutator {
                 let Some(pending) = shared.pending_submission.clone() else {
                     continue;
                 };
+                // The start this message causes reads the chosen model, so a
+                // choice still on its way to the disk goes first.
+                if self
+                    .workers
+                    .filesystem
+                    .pending(&super::pi_models::pi_model_save_key(&shared.identity))
+                {
+                    continue;
+                }
                 let checkpoint_matches = self
                     .draft_checkpoint
                     .chats

@@ -858,7 +858,7 @@ fn long_recording_fixture(measurement_bytes: Option<u64>) {
         "mp4",
         "-y",
     ]);
-    command.args(h264::host().frame_arguments(8, 8, "null"));
+    command.args(h264::host().frame_arguments(8, 8, BT709_RGB_TO_YUV));
     command.arg(&video.path);
     let mut input = Vec::new();
     let mut moments = [0, 86_401_000].into_iter();
@@ -1016,7 +1016,7 @@ fn playable_working_video(home: &Path) -> CaptureScratch {
             "mp4",
             "-y",
         ])
-        .args(h264::host().frame_arguments(8, 8, "null"))
+        .args(h264::host().frame_arguments(8, 8, BT709_RGB_TO_YUV))
         .arg(&scratch.path);
     let fixture = tempfile::tempdir().unwrap();
     Process::spawn(&command, fixture.path(), None).finish();

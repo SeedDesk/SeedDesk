@@ -96,6 +96,7 @@ impl ProviderState {
             keyring_mirrors: Vec::new(),
         };
         match model.active_backend()? {
+            Backend::Pi => {}
             Backend::Codex => {
                 if profile.is_dir() {
                     state.mirrors.push(CredentialMirror::start(
@@ -142,6 +143,10 @@ impl ProviderState {
         accepted_sign_ins: Option<std::sync::Arc<crate::quarantine::gateway::AcceptedSignIns>>,
     ) -> Result<Self> {
         let backend = model.active_backend()?;
+        ensure!(
+            backend != Backend::Pi,
+            "Pi cannot run a Quarantine review. Choose another provider for it."
+        );
         // Sandbox can write the cell, so hold the state dir by fd and act relative to it to prevent
         // symlink races.
         let cell = crate::HeldDirectory::open(cell_directory, "Quarantine cell")?;
@@ -163,6 +168,8 @@ impl ProviderState {
             keyring_mirrors: Vec::new(),
         };
         match backend {
+            // Refused above, before the cell is touched.
+            Backend::Pi => {}
             Backend::Codex => {
                 if profile.is_dir() {
                     state.push_quarantine_sign_in(
@@ -888,10 +895,26 @@ fn write_private_file_in(
     Ok(())
 }
 
-fn write_private_file(root: &Path, relative: &Path, bytes: impl AsRef<[u8]>) -> Result<()> {
+pub(super) fn write_private_file(
+    root: &Path,
+    relative: &Path,
+    bytes: impl AsRef<[u8]>,
+) -> Result<()> {
     let (_directory, path) = private_file(root, relative)?;
     replace_owner_only(&path, bytes)?;
     Ok(())
+}
+
+/// Removes what [`write_private_file`] would replace. A link is removed itself,
+/// never the file it names.
+pub(super) fn remove_private_file(root: &Path, relative: &Path) -> Result<()> {
+    let (_directory, path) = private_file(root, relative)?;
+    match fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error)
+            .with_context(|| format!("remove {} from the private state", relative.display())),
+    }
 }
 
 /// The root Codex settings a chat keeps from the selected profile: they set
@@ -2600,6 +2623,7 @@ mod tests {
                         "config/config.json",
                         "config/hooks.json",
                     ],
+                    Backend::Pi => Vec::new(),
                 };
                 for file in written {
                     assert_eq!(mode_of(&held_now.join(file)), 0o600, "{model:?} {file}");

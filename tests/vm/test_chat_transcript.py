@@ -26,6 +26,7 @@ CHAT = "0f" * 16
 SIBLING = "0f0f0f0f" + "1" * 24
 OTHER = "5e" * 16
 PROGRESS = "seeddesk:progress-v1:claude:claude-opus-5-5:thinking_1"
+PROGRESS_STREAM = "seeddesk:progress-v1:claude:claude-opus-5-5:thinking_2"
 BASE = 1_791_000_000_000
 
 
@@ -66,6 +67,8 @@ CONVERSATION = [
     {"kind": "notice", "item": PROGRESS, "text": "Reading", "at_unix_ms": at(3)},
     {"kind": "delta", "item": "claude:a#1", "text": "the transcript"},
     {"kind": "notice", "item": PROGRESS, "text": "Reading the transcript"},
+    {"kind": "notice_delta", "item": PROGRESS_STREAM, "text": "Stream", "at_unix_ms": at(3)},
+    {"kind": "notice_delta", "item": PROGRESS_STREAM, "text": "ing"},
     {"kind": "delta", "item": "claude:b#1", "text": "Second ", "at_unix_ms": at(4)},
     {"kind": "delta", "item": "claude:a#1", "text": " first."},
     {"kind": "delta", "item": "claude:b#1", "text": "answer."},
@@ -148,6 +151,7 @@ class ChatTranscriptTest(unittest.TestCase):
                 f"User · {when(1)}",
                 f"Agent · {when(2)}",
                 f"Progress · {when(3)}",
+                f"Progress · {when(3)}",
                 f"Agent · {when(4)}",
                 f"Notice · {when(5)}",
                 f"Mutator → agent · {when(6)}",
@@ -158,6 +162,7 @@ class ChatTranscriptTest(unittest.TestCase):
             ],
         )
         self.assertIn(f"=== Progress · {when(3)} ===\nReading the transcript\n", out)
+        self.assertIn(f"=== Progress · {when(3)} ===\nStreaming\n", out)
         self.assertIn(f"=== Notice · {when(5)} ===\nAgent parked while its gate runs. Elapsed: 9s\n", out)
         self.assertNotIn("Elapsed: 3s", out)
         self.assertNotIn("names no notice", out)
@@ -305,6 +310,7 @@ class ChatTranscriptTest(unittest.TestCase):
         variants = re.findall(r"^    ([A-Z]\w*)\b", body, re.M)
         kinds = {re.sub(r"(?<!^)(?=[A-Z])", "_", variant).lower() for variant in variants}
         self.assertIn("notice_update", kinds)
+        self.assertIn("notice_delta", kinds)
         self.assertEqual(kinds, chat_transcript.RECORD_KINDS)
 
     def history_fixture(self) -> None:

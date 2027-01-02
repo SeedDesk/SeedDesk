@@ -1292,6 +1292,7 @@ impl Mutator {
     }
 
     pub(super) fn poll_provider_setup(&mut self) {
+        self.poll_pi_models();
         for provider in crate::AccountProvider::ALL {
             self.poll_account_sign_in(provider);
         }

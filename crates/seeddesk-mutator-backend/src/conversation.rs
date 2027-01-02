@@ -2586,17 +2586,32 @@ impl ConversationCore {
         });
     }
 
+    fn progress_model(&self) -> Option<AgentModel> {
+        self.voice.or(match self.agent {
+            ChatAgent::Single { model } => Some(model),
+            ChatAgent::Mixed => None,
+        })
+    }
+
     /// Show one progress line, or replace the text of the one already shown
     /// for the same provider block. `item_id` is the backend's name for that
     /// block, and the line is recorded under the model answering right now.
     pub fn show_progress_line(&mut self, item_id: &str, text: &str) -> bool {
-        let model = self.voice.or(match self.agent {
-            ChatAgent::Single { model } => Some(model),
-            ChatAgent::Mixed => None,
-        });
+        let item = progress_item(self.progress_model(), item_id);
         self.apply_and_record(TranscriptRecord::Notice {
-            item: progress_item(model, item_id),
+            item,
             text: text.to_owned(),
+            at_unix_ms: None,
+        })
+    }
+
+    /// Grow a progress line by one streamed piece. The first piece creates the
+    /// line, and later pieces append without rewriting the whole text.
+    pub fn append_progress_delta(&mut self, item_id: &str, delta: &str) -> bool {
+        let item = progress_item(self.progress_model(), item_id);
+        self.apply_and_record(TranscriptRecord::NoticeDelta {
+            item,
+            text: delta.to_owned(),
             at_unix_ms: None,
         })
     }

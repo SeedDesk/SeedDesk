@@ -1326,6 +1326,13 @@ pub fn report_disposition(
     ReportDisposition::NewChat
 }
 
+/// Whether a hunt may have its failures repaired on a model of `backend`. Pi
+/// reports no capacity a repair could be planned by, so nothing ever starts one
+/// on it.
+pub fn repairs_run_on(backend: Backend) -> bool {
+    backend != Backend::Pi
+}
+
 /// Use `requested` only while its provider is enabled and has capacity; never substitute for an
 /// explicit choice. Unselected (older) reports pick randomly from the picker's top row among
 /// enabled, capable providers.
@@ -1921,6 +1928,14 @@ pub(crate) fn supervisor_sandbox_command(
 }
 
 pub fn start(project: &Path, shared: &Path, session: &str, options: HuntOptions) -> Result<()> {
+    // Found failures would wait for such a model forever.
+    ensure!(
+        options
+            .repair_model
+            .and_then(AgentModel::backend)
+            .is_none_or(repairs_run_on),
+        "Pi cannot repair what the hunt finds. Choose a Codex, Claude or Gemini model, or Explore only."
+    );
     let home = open_home(shared)?;
     if let Some(directory) = current_hunt(&home) {
         if live_supervisor(&directory).is_some() {

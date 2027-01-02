@@ -41,7 +41,11 @@ impl RepairCandidates<'_> {
     pub fn may_run(&self, model: RepairModel) -> bool {
         model.spec().is_some_and(|spec| {
             spec.security_priority.is_none()
-                && spec.backend.is_some_and(|backend| (self.enabled)(backend))
+                && spec.backend.is_some_and(|backend| {
+                    // Pi chats use the person's own endpoint and are never repair targets.
+                    backend != crate::merge_manager_protocol::RepairBackend::Pi
+                        && (self.enabled)(backend)
+                })
         })
     }
 

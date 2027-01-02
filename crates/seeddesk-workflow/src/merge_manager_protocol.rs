@@ -723,6 +723,7 @@ pub enum RepairBackend {
     Codex,
     Claude,
     Gemini,
+    Pi,
 }
 
 impl RepairBackend {
@@ -732,6 +733,7 @@ impl RepairBackend {
             Self::Codex => "Codex",
             Self::Claude => "Claude",
             Self::Gemini => "Gemini",
+            Self::Pi => "Pi",
         }
     }
 }
@@ -745,6 +747,7 @@ pub enum RecordedRepairBackend {
     #[serde(rename = "cursor")]
     RetiredCursor,
     Gemini,
+    Pi,
 }
 
 impl RecordedRepairBackend {
@@ -754,6 +757,7 @@ impl RecordedRepairBackend {
             RepairBackend::Codex => Self::Codex,
             RepairBackend::Claude => Self::Claude,
             RepairBackend::Gemini => Self::Gemini,
+            RepairBackend::Pi => Self::Pi,
         }
     }
 
@@ -764,6 +768,7 @@ impl RecordedRepairBackend {
             Self::Claude => Some(RepairBackend::Claude),
             Self::RetiredCursor => None,
             Self::Gemini => Some(RepairBackend::Gemini),
+            Self::Pi => Some(RepairBackend::Pi),
         }
     }
 
@@ -774,6 +779,7 @@ impl RecordedRepairBackend {
             Self::Claude => "Claude",
             Self::RetiredCursor => "Cursor",
             Self::Gemini => "Gemini",
+            Self::Pi => "Pi",
         }
     }
 }

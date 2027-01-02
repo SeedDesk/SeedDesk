@@ -1043,7 +1043,7 @@ fn codex_usage_exchange_meters_and_hover_card() {
     };
     for h in [480_u32, 720, 1440] {
         let panel = usage_panel_area(DEFAULT_SIDEBAR_WIDTH, h);
-        for index in 0..Backend::ALL.len() {
+        for index in 0..Backend::ACCOUNT_BACKED.len() {
             let r = usage_row_area(panel, index);
             let card = usage_hover_card(
                 &font,
@@ -1176,7 +1176,7 @@ fn sidebar_bottom_layout_source_inspector_and_cli_menu() {
         }
 
         let capacity = sidebar_chat_capacity(
-            usage_adjusted_height(height, Backend::ALL.len(), true),
+            usage_adjusted_height(height, Backend::ACCOUNT_BACKED.len(), true),
             false,
         );
         let visible: Vec<_> = (0..capacity).collect();
@@ -1218,7 +1218,7 @@ fn sidebar_bottom_layout_source_inspector_and_cli_menu() {
             usage_panel_area_for_rows(DEFAULT_SIDEBAR_WIDTH, height, 0, true).height,
             0
         );
-        for rows in 0..=Backend::ALL.len() {
+        for rows in 0..=Backend::ACCOUNT_BACKED.len() {
             let panel = usage_panel_area_for_rows(DEFAULT_SIDEBAR_WIDTH, height, rows, true);
             assert_eq!(panel.y + panel.height, usage.y + usage.height);
             let cap = sidebar_chat_capacity(usage_adjusted_height(height, rows, true), false);
@@ -1231,7 +1231,7 @@ fn sidebar_bottom_layout_source_inspector_and_cli_menu() {
             }
         }
 
-        for (index, backend) in Backend::ALL.into_iter().enumerate() {
+        for (index, backend) in Backend::ACCOUNT_BACKED.into_iter().enumerate() {
             let r = usage_row_area(usage, index);
             assert!(r.y >= usage.y && r.y + r.height <= usage.y + usage.height);
             let pt = middle(r);

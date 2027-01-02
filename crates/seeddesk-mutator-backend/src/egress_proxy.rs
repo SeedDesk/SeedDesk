@@ -13,7 +13,7 @@ use std::{
     sync::Arc,
 };
 
-use anyhow::Result;
+use anyhow::{bail, Result};
 use seeddesk_core::egress_proxy::{
     self as core_proxy, DomainEgressPolicy, EgressCoreEvent, EgressEventCallback, HostEgressServer,
     PlainHttpHandler,
@@ -147,6 +147,9 @@ impl EgressPolicy {
                     "http-intake.logs.datadoghq.com",
                 ],
             ),
+            // A review reads untrusted content, and where Pi's requests go is
+            // the person's own configuration, not a list SeedDesk knows.
+            Backend::Pi => bail!("Pi cannot run a Quarantine review"),
             Backend::Codex => (
                 // Requests use the host gateway; former provider hosts stay silently denied so
                 // background/auth traffic raises no alarm.
@@ -557,6 +560,11 @@ mod tests {
                 "expected non-public IP {text} to be rejected"
             );
         }
+    }
+
+    #[test]
+    fn no_policy_lets_a_pi_review_reach_the_network() {
+        assert!(EgressPolicy::for_backend(Backend::Pi).is_err());
     }
 
     #[test]

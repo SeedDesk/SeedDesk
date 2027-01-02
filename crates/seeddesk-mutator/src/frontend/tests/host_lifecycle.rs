@@ -79,6 +79,7 @@ fn run_guardian_recovery_fixture(
             codex: PathBuf::from("/bin/false"),
             claude: PathBuf::from("/bin/false"),
             gemini: PathBuf::from("/bin/false"),
+            pi: PathBuf::from("/bin/false"),
             rediscover: false,
         },
         hosts,
@@ -477,6 +478,7 @@ fn guardian_background_start_and_recovery_pump() {
         (FrontendHostStartPurpose::DormantBuild, true),
         (FrontendHostStartPurpose::WindowControl, true),
         (FrontendHostStartPurpose::VmControl, true),
+        (FrontendHostStartPurpose::CoordinatorDecision, true),
         (FrontendHostStartPurpose::RestartNotice, true),
     ];
     for &(purpose, defers) in PURPOSES {

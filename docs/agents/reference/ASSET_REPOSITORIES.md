@@ -461,7 +461,8 @@ Bubblewrap through `seeddesk-userns-exec`
     a nested second one after reporting it; pasta joining that one is refused.
     Stand-in tests check owner naming;
     `the_real_pasta_connects_a_sandbox_with_internet_and_ends_with_it` runs real
-    Bubblewrap and pasta wherever the job sandbox has `network-tap-device`.
+    Bubblewrap and pasta inside `seal_test!(network_tap)` wherever the job
+    sandbox has `network-tap-device`.
   - `"internet"` (`nf_tables`): before releasing the program, the holder writes
     an `nf_tables` chain into the sandbox netns (`sandbox_network_rules.rs`) via
     a short-lived helper (holder with `--seeddesk-sandbox-network-rules`)

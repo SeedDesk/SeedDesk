@@ -124,41 +124,6 @@ def read_network_tap(_declaration, *, environment=None):
     return {"available": True}
 
 
-PASTA = "/usr/bin/pasta"
-#: What pasta says when it finds no interface to reach outside through.
-PASTA_NO_OUTSIDE_INTERFACE = ("External interface not usable", "No routable interface for IPv4")
-
-
-def validate_pasta_loopback_network(declaration):
-    if declaration != {"kind": "pasta-loopback-network"}:
-        raise ValueError("pasta loopback network probe accepts only its kind")
-
-
-def read_pasta_loopback_network(_declaration, *, run=subprocess.run):
-    """Probes `pasta` as PID 1 in isolated user/net/PID namespaces (so everything exits with it);
-    marks absent only when `pasta` refuses for lack of an outside interface, leaving runtime
-    behavior to the requiring test.
-    """
-    if not os.access(PASTA, os.X_OK):
-        return {"available": False, "reason": f"{PASTA} is not installed"}
-    try:
-        completed = run(
-            ["unshare", "--user", "--map-root-user", "--net", "--pid", "--fork", "--kill-child",
-             "--mount-proc", "--", PASTA, "--quiet", "--config-net", "--", "true"],
-            capture_output=True, text=True, timeout=30, check=False)
-    except subprocess.TimeoutExpired:
-        # Pasta started and kept running: it did not refuse.
-        return {"available": True}
-    said = (completed.stdout or "") + (completed.stderr or "")
-    if completed.returncode and said.lstrip().startswith("unshare:"):
-        return broken(f"the namespaces to start pasta in could not be made: {said.strip()[-500:]}")
-    if completed.returncode and any(refusal in said for refusal in PASTA_NO_OUTSIDE_INTERFACE):
-        return {"available": False,
-                "reason": "the installed pasta refuses to start in a network with no interface "
-                          "to reach outside through, as a sealed test's network has none"}
-    return {"available": True}
-
-
 def validate_xattrs(declaration):
     if declaration != {"kind": "user-xattrs"}:
         raise ValueError("user-xattrs probe accepts only its kind")
@@ -358,7 +323,6 @@ KINDS = {"apparmor-policy-parser": Probe(validate_apparmor_policy_parser, read_a
          "installed-cups-scheduler-access": Probe(validate_installed_cups_scheduler_access, read_installed_cups_scheduler_access),
          "private-pulse-server": Probe(validate_private_pulse_server, read_private_pulse_server),
          "kvm": Probe(validate_kvm, read_kvm), "network-tap": Probe(validate_network_tap, read_network_tap),
-         "pasta-loopback-network": Probe(validate_pasta_loopback_network, read_pasta_loopback_network),
          "user-xattrs": Probe(validate_xattrs, read_xattrs)}
 
 

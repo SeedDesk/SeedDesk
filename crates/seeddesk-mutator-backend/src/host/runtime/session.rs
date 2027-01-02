@@ -197,9 +197,32 @@ impl ChatSession {
         executables: &AgentExecutables,
         launch: AgentLaunch,
     ) -> Result<()> {
-        self.run_agent(identity, executables, launch)?;
+        let pi_model = self.pi_model_to_start_on(chat, identity.backend, launch)?;
+        self.launch_agent(identity, executables, launch, pi_model)?;
         chat.review_turn_failed = false;
         Ok(())
+    }
+
+    /// The model the person chose for this chat, while it is theirs to decide
+    /// and not yet Pi's own session's: on every start before Pi has answered,
+    /// whether a conversation is recorded for it or not.
+    pub(in crate::host::runtime) fn pi_model_to_start_on(
+        &self,
+        chat: &ConversationCore,
+        backend: crate::Backend,
+        launch: AgentLaunch,
+    ) -> Result<Option<crate::agents::PiModel>> {
+        if backend != crate::Backend::Pi
+            || (matches!(launch, AgentLaunch::Resume(_)) && !crate::pi_model_choice_stands(chat))
+        {
+            return Ok(None);
+        }
+        Ok(self
+            .ownership
+            .store
+            .read_pi_model_setting(&self.workspace.identity)
+            .context("read this chat's chosen Pi model")?
+            .map(|setting| setting.pi_model()))
     }
 
     pub fn run_agent(
@@ -207,6 +230,18 @@ impl ChatSession {
         identity: AgentIdentity,
         executables: &AgentExecutables,
         launch: AgentLaunch,
+    ) -> Result<()> {
+        self.launch_agent(identity, executables, launch, None)
+    }
+
+    /// `initial_pi_model` is the model a Pi process is told to use; without
+    /// one it uses what its session recorded, or its own default.
+    fn launch_agent(
+        &mut self,
+        identity: AgentIdentity,
+        executables: &AgentExecutables,
+        launch: AgentLaunch,
+        initial_pi_model: Option<crate::agents::PiModel>,
     ) -> Result<()> {
         let started = seeddesk_core::clock::measurement();
         self.provider_settings
@@ -311,6 +346,7 @@ impl ChatSession {
                 )),
                 coordinator_models: coordinator_models.clone(),
                 egress_socket: None,
+                initial_pi_model,
             },
         )?;
         self.record_provider_tools_launch(tool_roles, &coordinator_models)?;
@@ -960,6 +996,7 @@ mod tests {
             codex: PathBuf::from("/does/not/exist/codex"),
             claude: executable,
             gemini: PathBuf::from("/does/not/exist/agy"),
+            pi: PathBuf::from("/does/not/exist/pi"),
             rediscover: false,
         };
         session

@@ -93,6 +93,7 @@ impl CodexClient {
             tool_roles,
             coordinator_models,
             egress_socket,
+            initial_pi_model: _,
         } = provider;
         if let Some(crate::coordinator_tools::QuarantineToolRole::Unreadable) =
             tool_roles.quarantine

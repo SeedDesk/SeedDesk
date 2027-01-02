@@ -308,10 +308,9 @@ impl Mutator {
         })
     }
 
-    /// The models a repair may run on: every single model New Chat's picker
-    /// offers now.
+    /// The models a repair may run on, whether or not their picker stands.
     fn flake_hunt_models(&self) -> Vec<AgentModel> {
-        self.picker_grid()
+        crate::repair_picker_grid(&self.settings.enabled_providers, self.security_offer)
             .choices()
             .filter_map(|choice| match choice {
                 PickerChoice::Single(model) => Some(model),
@@ -321,6 +320,13 @@ impl Mutator {
     }
 
     fn open_flake_hunt_model_picker(&mut self) {
+        // With no provider at all, opening the picker leads to Settings
+        // instead; here there is one, but none a repair can run on.
+        if self.flake_hunt_models().is_empty() && !self.settings.enabled_providers.is_empty() {
+            self.notice = Some(Notice::navigation_text("notice.no_repair_provider"));
+            self.frames.invalidate();
+            return;
+        }
         self.open_picker();
         if self.picker.is_none() {
             return;
@@ -2193,8 +2199,8 @@ mod tests {
             window.mutator.flake_hunt.is_some(),
             "the page stays under the picker"
         );
-        // The picker offers exactly New Chat's single models, and no mixed
-        // chat: a repair runs on one model.
+        // The picker offers exactly New Chat's single models a repair can run
+        // on, so none of Pi's, and no mixed chat: a repair runs on one model.
         let offered = window
             .mutator
             .picker_layout()
@@ -2207,7 +2213,10 @@ mod tests {
             window.mutator.security_offer,
         )
         .choices()
-        .filter(|choice| *choice != PickerChoice::Mixed)
+        .filter(|choice| match choice {
+            PickerChoice::Single(model) => model.backend() != Some(Backend::Pi),
+            PickerChoice::Mixed => false,
+        })
         .collect::<Vec<_>>();
         assert_eq!(offered, expected);
         window.keep_frame("flake-model-picker");
@@ -2265,6 +2274,32 @@ mod tests {
             window.mutator.flake_hunt.as_ref().unwrap().repair_model,
             Some(model)
         );
+    }
+
+    #[test]
+    fn a_hunt_with_only_pi_set_up_says_what_repairs_need_instead_of_offering_pi() {
+        seeddesk_test_seal::seal_test!();
+        let mut window = crate::frontend::headless::HeadlessMutator::open();
+        window.focus();
+        window.resize(1400, 1000);
+        window.mutator.settings.enabled_providers = [Backend::Pi].into();
+        window.mutator.open_flake_hunt();
+        window.mutator.read_flake_hunt_now();
+        window.draw();
+        assert_eq!(
+            window.mutator.flake_hunt.as_ref().unwrap().repair_model,
+            None,
+            "Pi is no default a hunt could repair with"
+        );
+        window.click_area(hunt_control(&window, FlakeHuntAction::Start));
+        assert!(window.mutator.picker.is_none());
+        assert!(window
+            .mutator
+            .notice
+            .as_ref()
+            .unwrap()
+            .starts_with("Repairs need Codex, Claude or Gemini."));
+        assert!(window.mutator.flake_hunt_automation.control.is_none());
     }
 
     #[test]

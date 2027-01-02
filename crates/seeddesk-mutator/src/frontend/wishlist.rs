@@ -574,7 +574,8 @@ impl Mutator {
                     }
                     Some(preparation) => {
                         let agent = preparation.agent;
-                        self.create_wishlist_chat(&id, agent);
+                        // Its first attempt recorded any Pi model chosen for it.
+                        self.create_wishlist_chat(&id, agent, None);
                     }
                     None => {
                         self.open_picker();
@@ -1027,7 +1028,12 @@ impl Mutator {
     /// entry link on the filesystem worker, because placing a chat reads the whole chat store.
     /// Swaps the saved chat in place (preserving drafts) on success, or removes the row and returns
     /// to the entry for Retry on failure.
-    pub(super) fn create_wishlist_chat(&mut self, id: &str, agent: ChatAgent) {
+    pub(super) fn create_wishlist_chat(
+        &mut self,
+        id: &str,
+        agent: ChatAgent,
+        pi_model: Option<crate::ChatHostPiModelWire>,
+    ) {
         let key = format!("wishlist-create:{id}");
         // One press makes one chat: a second while the first is saved would
         // only show a second row for the same entry.
@@ -1081,8 +1087,19 @@ impl Mutator {
                 let created = (|| -> Result<_> {
                     settings.require_agent_enabled(agent)?;
                     let store = WishlistStore::open(&chats.shared_state_directory)?;
+                    // Before the chat exists, so it is never listed without the
+                    // model chosen for it, and an attempt that finishes it later
+                    // finds the choice.
+                    if let Some(model) = &pi_model {
+                        let setting = super::pi_models::pi_model_setting(model);
+                        chats.write_pi_model_setting(&target, &setting)?;
+                    }
                     let identity =
                         store.prepare_chat(&id, agent, &root, &chats, chat_number, &target)?;
+                    if pi_model.is_some() && identity != target {
+                        // Another window made this entry's chat first.
+                        chats.clear_pi_model_setting(&target)?;
+                    }
                     let loaded = open_chat_log(&chats.log_path(&identity))?.context(
                         "The new chat could not be read. It remains saved in the shared chat history",
                     )?;

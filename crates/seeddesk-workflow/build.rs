@@ -182,9 +182,12 @@ fn agent_models(source: &str) -> Result<String, String> {
             (BackendKind::Retired(_), Some(_)) => {
                 return Err(format!("{key}: a retired-provider model has no rates"));
             }
-            (BackendKind::Active("Gemini"), None) => {}
+            (BackendKind::Active("Gemini") | BackendKind::Active("Pi"), None) => {}
             (BackendKind::Active("Gemini"), Some(_)) => {
                 return Err(format!("{key}: a Gemini model has no rates"));
+            }
+            (BackendKind::Active("Pi"), Some(_)) => {
+                return Err(format!("{key}: a Pi model has no rates"));
             }
             (BackendKind::Active(_), Some(_)) => {}
             (BackendKind::Active(_), None) => {
@@ -375,6 +378,7 @@ fn parse_backend(backend: &str) -> Option<BackendKind> {
         "codex" => Some(BackendKind::Active("Codex")),
         "claude" => Some(BackendKind::Active("Claude")),
         "gemini" => Some(BackendKind::Active("Gemini")),
+        "pi" => Some(BackendKind::Active("Pi")),
         "cursor" => Some(BackendKind::Retired("Cursor")),
         _ => None,
     }

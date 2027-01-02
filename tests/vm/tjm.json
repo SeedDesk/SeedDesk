@@ -2216,5 +2216,12 @@
       "py-release-checks"
     ],
     "flake": true
+  },
+  "fake_pi.py": {
+    "jobs": [
+      "py-check-identity",
+      "py-vm-harness",
+      "tests-mutator-frontend"
+    ]
   }
 }

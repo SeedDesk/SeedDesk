@@ -44,6 +44,9 @@ pub(super) fn provider_home(backend: RepairBackend) -> Result<PathBuf> {
         RepairBackend::Gemini => env::var_os("ANTIGRAVITY_GEMINI_DIR")
             .map(PathBuf::from)
             .map_or_else(|| home().map(|home| home.join(".gemini")), Ok)?,
+        // A Pi chat runs on the person's own endpoint and is never a repair
+        // target, so no provider profile exists for it.
+        RepairBackend::Pi => bail!("a Pi chat is never a repair target"),
     };
     ensure!(
         path.is_absolute(),
@@ -120,6 +123,9 @@ impl RepairCapacity {
             RepairBackend::Codex => self.codex.as_ref(),
             RepairBackend::Claude => self.claude.as_ref(),
             RepairBackend::Gemini => self.gemini.as_ref(),
+            // Pi chats run on the person's own endpoint; no provider account
+            // is ever consulted for them.
+            RepairBackend::Pi => None,
         }
     }
 

@@ -110,6 +110,15 @@
     ],
     "flake": true
   },
+  "pi.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-agents",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  },
   "process_lifecycle.rs": {
     "jobs": [
       "fmt-seeddesk-mutator-backend",

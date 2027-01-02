@@ -76,6 +76,8 @@ pub(super) fn synthetic_mutator_view<'a>(
         flake_hunt_picker: false,
         new_app: None,
         new_app_location_hover: None,
+        picker_pi_model: None,
+        pi_model_list_hovered: None,
         review_pr: None,
         quarantine_card: None,
         wishlist: None,
@@ -1673,7 +1675,9 @@ fn benchmark_wishlist_create_chat() {
         headless.mutator.open_wishlist_entry(&entry.id);
         headless.settle_filesystem();
         let start = measurement();
-        headless.mutator.create_wishlist_chat(&entry.id, agent);
+        headless
+            .mutator
+            .create_wishlist_chat(&entry.id, agent, None);
         let opened = measured_since(start);
         let active = headless
             .mutator

@@ -930,13 +930,14 @@ impl Pulse {
             .custom_flags(libc::O_NONBLOCK)
             .open(&self.microphone)
             .expect("the real source owns its FIFO reader");
-        let samples = tone(frequency, frames);
+        let samples = microphone_tone(frequency, frames);
         let mut written = 0;
         let label = format!("Pulse consuming {frames} microphone frames at {frequency} Hz");
         let room = [Wake::write(&pipe), self.server.reports(), sampler.reports()];
         // One guard still covers the whole finite transfer, including its
         // device periods, rather than restarting a budget for every period.
         let deadline = crate::hang_guard::deadline(GUARD);
+        let started = crate::hang_guard::now();
         clocked_pcm(
             &samples,
             |period| {
@@ -963,6 +964,7 @@ impl Pulse {
                     (written == end).then_some(())
                 });
             },
+            || crate::hang_guard::since(started),
             sample_period,
         );
         let reads = [
@@ -1131,16 +1133,25 @@ impl Drop for Pulse {
 fn clocked_pcm(
     samples: &[u8],
     mut supply: impl FnMut(&[u8]),
+    mut elapsed: impl FnMut() -> Duration,
     mut sample_period: impl FnMut(Duration),
 ) {
-    // As in the shared native tone producer, keep only one 100 ms period
-    // ahead. A delayed producer waits after what it actually supplied; it
-    // never floods Pulse with the periods a stall would have elapsed.
+    // Keep at most one 100 ms period ahead on an absolute device schedule, as
+    // in scripts/audio_tone.py: minor sleep or write overshoot is absorbed by
+    // the next period's shorter wait instead of accumulating into PipeWire
+    // underruns, while a stall past a full period resets the schedule from now
+    // so a delayed producer never floods Pulse with a catch-up burst.
+    let mut deadline: Option<Duration> = None;
     for period in samples.chunks(4_800 * 4) {
+        let duration = Duration::from_nanos((period.len() / 4) as u64 * 1_000_000_000 / 48_000);
         supply(period);
-        sample_period(Duration::from_nanos(
-            (period.len() / 4) as u64 * 1_000_000_000 / 48_000,
-        ));
+        let now = elapsed();
+        let next = match deadline {
+            Some(previous) if previous + duration > now => previous + duration,
+            _ => now + duration,
+        };
+        deadline = Some(next);
+        sample_period(next - now);
     }
 }
 
@@ -1218,16 +1229,28 @@ fn recorder_source_outputs(
 #[path = "media_tests.rs"]
 mod tests;
 
-fn tone(frequency: f64, frames: usize) -> Vec<u8> {
+fn tone_with_amplitude(frequency: f64, frames: usize, amplitude: f64) -> Vec<u8> {
     (0..frames)
         .flat_map(|index| {
-            let sample = (10_000.0
+            let sample = (amplitude
                 * (index as f64 * frequency * std::f64::consts::TAU / 48_000.0).sin())
                 as i16;
             let bytes = sample.to_le_bytes();
             [bytes[0], bytes[1], bytes[0], bytes[1]]
         })
         .collect()
+}
+
+#[cfg(test)]
+fn tone(frequency: f64, frames: usize) -> Vec<u8> {
+    tone_with_amplitude(frequency, frames, 10_000.0)
+}
+
+/// The synthetic microphone's tone, loud enough that a complete one-second
+/// witness survives the real Pulse pipe source's scheduling gaps without
+/// exceeding i16 range or the shared producer's mixing headroom.
+fn microphone_tone(frequency: f64, frames: usize) -> Vec<u8> {
+    tone_with_amplitude(frequency, frames, 20_000.0)
 }
 
 pub fn level(pcm: &[u8], frequency: f64) -> f64 {

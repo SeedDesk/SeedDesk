@@ -36,7 +36,9 @@ def archive_targets(output: str, port: int, *, backend: str) -> tuple[str, ...]:
 def install_packages(guest, *, deadline):
     recipe = selected_guest_recipe()
     requirements = host_requirements.load(ROOT, profile=recipe.name)
-    packages = requirements.names_for_needs(package.need_id for package in requirements.in_tiers(["install"]))
+    # `sudo make run-fast` from a checkout installs the development requirements too.
+    packages = requirements.names_for_needs(
+        package.need_id for package in requirements.in_tiers(host_requirements.tiers_for("development")))
     with recipe.account_install_package_store(guest.work / "account-install-packages.log", packages) as (connection, setup):
         class Handler(socketserver.StreamRequestHandler):
             def handle(self):

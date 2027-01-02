@@ -99,6 +99,15 @@ pub enum TranscriptRecord {
         item: String,
         text: String,
     },
+    /// A new piece of a progress line's text. A progress line starts small and
+    /// grows as the provider streams it; unlike `Notice`, each delta records
+    /// only what was added.
+    NoticeDelta {
+        item: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at_unix_ms: Option<u64>,
+    },
     System {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -184,6 +193,9 @@ impl TranscriptRecord {
                 at_unix_ms
             }
             Self::Notice {
+                item, at_unix_ms, ..
+            }
+            | Self::NoticeDelta {
                 item, at_unix_ms, ..
             } => {
                 if message_position(messages, item, Speaker::System).is_some() {
@@ -313,6 +325,20 @@ pub fn reduce_transcript<P: TranscriptProjection>(
                 Ok(false)
             }
         }
+        TranscriptRecord::NoticeDelta {
+            item,
+            text,
+            at_unix_ms,
+        } => {
+            if let Some(index) = projection.position(item, Speaker::System) {
+                projection.append(index, text)
+            } else if text.is_empty() {
+                Ok(false)
+            } else {
+                projection.push(Speaker::System, Some(item), text, None, *at_unix_ms)?;
+                Ok(true)
+            }
+        }
         TranscriptRecord::System { text, at_unix_ms } => {
             projection.push(Speaker::System, None, text, None, *at_unix_ms)?;
             Ok(true)
@@ -436,6 +462,7 @@ pub fn transcript_record_changes(messages: &[ChatMessage], record: &TranscriptRe
             message_position(messages, item, Speaker::System)
                 .is_some_and(|index| messages[index].text != *text)
         }
+        TranscriptRecord::NoticeDelta { text, .. } => !text.is_empty(),
         TranscriptRecord::System { .. }
         | TranscriptRecord::Failure { .. }
         | TranscriptRecord::Mixed { .. }
@@ -645,7 +672,8 @@ fn record_duplicated_log_with_between_passes(
         }
         fingerprints.push(Sha256::digest(serde_json::to_vec(&record)?));
         match record {
-            TranscriptRecord::Delta { item, text, .. } => matchers
+            TranscriptRecord::Delta { item, text, .. }
+            | TranscriptRecord::NoticeDelta { item, text, .. } => matchers
                 .entry(item)
                 .or_default()
                 .append(pattern, &failure, ordinal, &text),
@@ -742,6 +770,15 @@ fn record_duplicated_log_with_between_passes(
             TranscriptRecord::NoticeUpdate { item, text } => TranscriptRecord::NoticeUpdate {
                 item: duplicated_notice_item(destination, &item, implicit_model),
                 text: replace_text(text),
+            },
+            TranscriptRecord::NoticeDelta {
+                item,
+                text,
+                at_unix_ms,
+            } => TranscriptRecord::NoticeDelta {
+                item: duplicated_notice_item(destination, &item, implicit_model),
+                text: matchers[&item].replace(ordinal, text, &destination_path_text),
+                at_unix_ms,
             },
             TranscriptRecord::System { text, at_unix_ms } => TranscriptRecord::System {
                 text: replace_text(text),
@@ -1250,6 +1287,96 @@ mod tests {
                 .zip(&source_log.messages)
                 .all(|(copy, original)| copy.item_id != original.item_id),
             "every copied line has an identity of its own in the duplicate"
+        );
+    }
+
+    #[test]
+    fn notice_deltas_grow_one_system_progress_line_without_rewriting_it() {
+        let item = progress_item(Some(AgentModel::ClaudeOpus), "stream");
+        let mut messages = Vec::new();
+        assert!(apply_transcript_record(
+            &mut messages,
+            &TranscriptRecord::NoticeDelta {
+                item: item.clone(),
+                text: "First".to_owned(),
+                at_unix_ms: Some(12),
+            }
+        ));
+        assert!(apply_transcript_record(
+            &mut messages,
+            &TranscriptRecord::NoticeDelta {
+                item: item.clone(),
+                text: " second".to_owned(),
+                at_unix_ms: Some(13),
+            }
+        ));
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].speaker, Speaker::System);
+        assert_eq!(messages[0].text, "First second");
+        assert_eq!(messages[0].at_unix_ms, Some(12));
+        assert!(!transcript_record_changes(
+            &messages,
+            &TranscriptRecord::NoticeDelta {
+                item,
+                text: String::new(),
+                at_unix_ms: Some(14),
+            }
+        ));
+    }
+
+    #[test]
+    fn a_duplicate_carries_streamed_progress_lines_with_their_model() {
+        let (_temporary, store) = test_chat_store();
+        let source = "0123456789abcdef0123456789abcdef";
+        let destination = "fedcba9876543210fedcba9876543210";
+        let streamed = progress_item(Some(AgentModel::ClaudeOpus), "stream");
+        let mut source_recorder = store
+            .create_recorder(&test_created_record_for_agent(
+                source,
+                1,
+                ChatAgent::chosen(AgentModel::ClaudeOpus),
+            ))
+            .unwrap();
+        for (item, text, at) in [
+            (streamed.clone(), "Reading", Some(8)),
+            (streamed.clone(), " the file.", None),
+        ] {
+            source_recorder
+                .record(&TranscriptRecord::NoticeDelta {
+                    item,
+                    text: text.to_owned(),
+                    at_unix_ms: at,
+                })
+                .unwrap();
+        }
+        drop(source_recorder);
+
+        let mut recorder = store
+            .create_recorder(&test_created_record(destination, 9))
+            .unwrap();
+        record_duplicated_log(
+            &store.log_path(source),
+            &mut recorder,
+            Path::new("/attachments/source"),
+            Path::new("/attachments/destination"),
+            destination,
+        )
+        .unwrap();
+        drop(recorder);
+
+        let loaded = open_chat_log(&store.log_path(destination))
+            .unwrap()
+            .unwrap();
+        assert_eq!(loaded.agent, ChatAgent::chosen(AgentModel::CodexSol));
+        assert_eq!(loaded.messages.len(), 1);
+        assert!(crate::is_progress_line(&loaded.messages[0]));
+        assert_eq!(loaded.messages[0].text, "Reading the file.");
+        assert_eq!(loaded.messages[0].at_unix_ms, Some(8));
+        let source_log = open_chat_log(&store.log_path(source)).unwrap().unwrap();
+        assert_ne!(loaded.messages[0].item_id, source_log.messages[0].item_id);
+        assert_eq!(
+            progress_item_model(loaded.messages[0].item_id.as_deref().unwrap()),
+            Some(AgentModel::ClaudeOpus)
         );
     }
 

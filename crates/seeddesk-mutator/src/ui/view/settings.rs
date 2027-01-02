@@ -2198,6 +2198,7 @@ fn usage_disclosure(backend: Backend) -> &'static str {
         Backend::Codex => panel_text("p0047"),
         Backend::Claude => panel_text("p0048"),
         Backend::Gemini => panel_text("p1613"),
+        Backend::Pi => panel_text("p1618"),
     }
 }
 

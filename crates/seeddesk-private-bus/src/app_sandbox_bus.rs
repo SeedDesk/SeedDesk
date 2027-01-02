@@ -2236,7 +2236,7 @@ mod tests {
 
     #[test]
     fn the_real_pasta_connects_a_sandbox_with_internet_and_ends_with_it() {
-        seeddesk_test_seal::seal_test!();
+        seeddesk_test_seal::seal_test!(network_tap);
         let (root, private, proxy_directory) = launch_folder("org.seeddesk.app.repo.notes_0a1b2c");
         let pid_file = root.path().join("pasta.pid");
         let addresses = [

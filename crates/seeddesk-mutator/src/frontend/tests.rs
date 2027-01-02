@@ -52,6 +52,7 @@ mod multi_selection;
 mod navigation_localization;
 mod new_app;
 mod panels_localization;
+mod pi_provider;
 mod plan_card;
 mod point_trigger;
 mod prepare_chat;

@@ -26,6 +26,7 @@ fn bootstrap_for(
         codex: "/bin/false".into(),
         claude: "/bin/false".into(),
         gemini: "/bin/false".into(),
+        pi: "/bin/false".into(),
         rediscover_provider_paths: false,
     }
 }

@@ -532,27 +532,33 @@ impl Mutator {
         name: String,
         opening: String,
         agent: ChatAgent,
+        initial_pi_model: Option<crate::ChatHostPiModelWire>,
     ) {
         if self.workers.filesystem.pending("new-chat") {
             return;
         }
-        let queued = self.create_new_chat(agent, move |window, result| match result {
-            Ok(entry) => {
-                if let Some(index) = window.adopt_created_chat(entry, true, false) {
-                    window.name_chat_after_app(index, &name);
-                    window.chats[index].chat.input = Editor::with_text(opening.clone());
-                    window.prepare_message(index, opening);
-                }
-            }
-            Err(error) => {
-                window.notice = Some(crate::ui::view::panels_localization::notice(
-                    "release_gate.chat_failed",
-                    &[],
-                    Some(format!("{error:#}")),
-                ));
-                window.frames.invalidate();
-            }
-        });
+        let queued =
+            self.create_new_chat(
+                agent,
+                initial_pi_model,
+                move |window, result| match result {
+                    Ok(entry) => {
+                        if let Some(index) = window.adopt_created_chat(entry, true, false) {
+                            window.name_chat_after_app(index, &name);
+                            window.chats[index].chat.input = Editor::with_text(opening.clone());
+                            window.prepare_message(index, opening);
+                        }
+                    }
+                    Err(error) => {
+                        window.notice = Some(crate::ui::view::panels_localization::notice(
+                            "release_gate.chat_failed",
+                            &[],
+                            Some(format!("{error:#}")),
+                        ));
+                        window.frames.invalidate();
+                    }
+                },
+            );
         if let Err(error) = queued {
             self.notice = Some(crate::ui::view::panels_localization::notice(
                 "release_gate.chat_failed",

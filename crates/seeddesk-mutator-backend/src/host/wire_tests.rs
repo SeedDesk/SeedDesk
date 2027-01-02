@@ -383,6 +383,10 @@ fn a_requests_kind_is_its_wire_tag() {
         ChatHostWireCommand::CoordinatorStop {
             parent: "0123456789abcdef0123456789abcdef".into(),
         },
+        ChatHostWireCommand::SetPiModel {
+            provider: "seeddesk-local".to_owned(),
+            model_id: "model-one".to_owned(),
+        },
     ] {
         let tag = serde_json::to_value(&command).unwrap()["command"].clone();
         assert_eq!(tag, command.kind(), "{command:?}");
@@ -843,6 +847,10 @@ fn one_command_of_every_kind() -> Vec<ChatHostWireCommand> {
         Cmd::WithdrawQueued { item: word() },
         Cmd::CoordinatorStop { parent: word() },
         Cmd::Stop,
+        Cmd::SetPiModel {
+            provider: word(),
+            model_id: word(),
+        },
     ]
 }
 

@@ -659,12 +659,14 @@ impl ChatSession {
                                 if status_evidence_is_current {
                                     runner.latest_status_evidence_at = Some(*observed_at);
                                     // Claude and Gemini emit metadata and synthetic error banners
-                                    // here, so require their decoders to identify real model output
-                                    // before retiring a usage wait.
+                                    // here, and Pi its compaction, so require their decoders to
+                                    // identify real model output before retiring a usage wait.
                                     if !terminal
                                         && !(matches!(
                                             runner.identity.backend,
-                                            crate::Backend::Claude | crate::Backend::Gemini
+                                            crate::Backend::Claude
+                                                | crate::Backend::Gemini
+                                                | crate::Backend::Pi
                                         ) && chat.usage_limit.is_some())
                                     {
                                         chat.note_turn_activity(runner.turn_epoch);
@@ -798,7 +800,8 @@ impl ChatSession {
                         }
                         AgentEvent::Failed(error) => {
                             budget.consume();
-                            let error = runner.ended_failure(error.clone());
+                            let error =
+                                runner.ended_failure(runner.client.ended_detail(error.clone()));
                             // If the chat is already in a provider wait, a subsequent process exit
                             // (e.g., CLI exiting after broken login) is expected: keep the wait
                             // state so the wait machinery spawns a replacement on resume, and log
@@ -835,8 +838,11 @@ impl ChatSession {
                                     backend.diagnostic_name(),
                                 ));
                             } else if !matches!(chat.status, ChatStatus::Failed(_)) {
-                                let error = runner
-                                    .ended_failure(format!("{label} closed its output stream"));
+                                let error = runner.ended_failure(
+                                    runner
+                                        .client
+                                        .ended_detail(format!("{label} closed its output stream")),
+                                );
                                 if runner.client.turn_active() {
                                     chat.fail_turn(runner.turn_epoch, error);
                                 } else {
@@ -893,7 +899,11 @@ impl ChatSession {
                             backend.diagnostic_name(),
                         ));
                     } else if !matches!(chat.status, ChatStatus::Failed(_)) {
-                        let error = runner.ended_failure(format!("{label} reader stopped"));
+                        let error = runner.ended_failure(
+                            runner
+                                .client
+                                .ended_detail(format!("{label} reader stopped")),
+                        );
                         if runner.client.turn_active() {
                             chat.fail_turn(runner.turn_epoch, error);
                         } else {
@@ -1036,6 +1046,184 @@ mod tests {
                 "the durable queue follows the correlated response"
             );
         }
+    }
+
+    fn pi_runner(
+        host: &HostedChat,
+        chat: &ConversationCore,
+        command: std::process::Command,
+    ) -> AgentRunner {
+        let identity = AgentIdentity::of_chat(chat.agent, &host.session.workspace.identity)
+            .unwrap()
+            .unwrap();
+        let process = AgentProcess::start(command, Backend::Pi).unwrap();
+        let client = PiClient::test_pi_client(process, identity.model);
+        test_agent_runner(identity, AgentClient::Pi(client))
+    }
+
+    fn pi_chat(chat_id: u64) -> (TempDir, HostedChat, ConversationCore) {
+        let model = AgentModel::ALL
+            .into_iter()
+            .find(|model| model.backend() == Some(Backend::Pi))
+            .expect("a Pi model is offered");
+        test_hosted_single_chat_for(chat_id, model)
+    }
+
+    #[track_caller]
+    fn poll_until(
+        host: &mut HostedChat,
+        chat: &mut ConversationCore,
+        mut done: impl FnMut(&ConversationCore) -> bool,
+    ) {
+        let guard = test_deadline(TEST_LOADED_PROCESS_DEADLINE);
+        while !done(chat) {
+            assert!(
+                !seeddesk_test_seal::hang_guard::passed(guard),
+                "the provider's output was not taken up: {:?}",
+                chat.status
+            );
+            host.session
+                .poll_agent(chat, &mut AgentPollBudget::for_ui_turn(), false)
+                .unwrap();
+            thread::yield_now();
+        }
+    }
+
+    /// A first start has no conversation to resume, and Pi explains on its error output alone
+    /// why it cannot start.
+    #[test]
+    fn a_pi_that_cannot_start_says_why_and_speaks_of_resuming_only_when_it_resumed() {
+        for resumed in [false, true] {
+            let (_temporary, mut host, mut chat) = pi_chat(1907);
+            let mut command = std::process::Command::new("/bin/sh");
+            command.args([
+                "-c",
+                "echo \"Warning: No project session found with id '1'; creating a new session \
+                 with that id.\" >&2; echo 'Error: Model \"local/gone\" not found.' >&2; exit 1",
+            ]);
+            let mut runner = pi_runner(&host, &chat, command);
+            let AgentClient::Pi(client) = &mut runner.client else {
+                unreachable!()
+            };
+            client.ready = false;
+            client.resumed = resumed;
+            host.session.runner = Some(runner);
+            poll_until(&mut host, &mut chat, |chat| {
+                matches!(chat.status, ChatStatus::Failed(_))
+            });
+            let ChatStatus::Failed(message) = &chat.status else {
+                unreachable!()
+            };
+            assert!(
+                message.contains("Pi could not start: Model \"local/gone\" not found."),
+                "{message}"
+            );
+            assert_eq!(message.contains("resume"), resumed, "{message}");
+        }
+    }
+
+    /// Compaction and a repeated failure come before any answer of the model service, so neither
+    /// may say that it works again.
+    #[test]
+    fn only_a_pi_models_answer_ends_a_provider_wait() {
+        let (_temporary, mut host, mut chat) = pi_chat(1908);
+        let mut runner = pi_runner(&host, &chat, std::process::Command::new("/bin/cat"));
+        runner.turn_epoch = 1;
+        chat.fail_turn_for_usage(
+            1,
+            Backend::Pi,
+            UsageLimitWindowKind::TransientError { attempts: 1 },
+            "The model service is down.",
+        );
+        let say = |runner: &mut AgentRunner, message: Value| {
+            let AgentClient::Pi(client) = &mut runner.client else {
+                unreachable!()
+            };
+            client
+                .process
+                .input
+                .send(encode_content_json(&message).unwrap(), false)
+                .unwrap();
+        };
+        say(&mut runner, json!({"type": "agent_start"}));
+        say(
+            &mut runner,
+            json!({"type": "compaction_start", "reason": "threshold"}),
+        );
+        host.session.runner = Some(runner);
+        poll_until(&mut host, &mut chat, |chat| {
+            chat.messages
+                .iter()
+                .any(|message| message.text.contains("summarizing"))
+        });
+        assert!(chat.usage_limit.is_some());
+        say(
+            host.session.runner.as_mut().unwrap(),
+            json!({"type": "message_update", "assistantMessageEvent": {
+                "type": "text_delta", "contentIndex": 0, "delta": "Here again.",
+            }}),
+        );
+        poll_until(&mut host, &mut chat, |chat| {
+            chat.messages
+                .iter()
+                .any(|message| message.text == "Here again.")
+        });
+        assert!(chat.usage_limit.is_none());
+    }
+
+    /// A tool explains silence for as long as it runs. A model service that never answers the
+    /// next call is still noticed, and the rounds and retries Pi starts do not hide it.
+    #[test]
+    fn a_hung_model_service_is_noticed_once_pis_tool_has_ended() {
+        let (_temporary, mut host, mut chat) = pi_chat(1909);
+        let mut command = std::process::Command::new("/bin/sleep");
+        command.arg("infinity");
+        let mut runner = pi_runner(&host, &chat, command);
+        runner.turn_epoch = 1;
+        host.session.runner = Some(runner);
+        chat.status = ChatStatus::Streaming;
+        let silent_since = seeddesk_core::clock::behaviour()
+            - AGENT_RESPONSE_STALL_TIMEOUT
+            - Duration::from_secs(1);
+        let after = |host: &mut HostedChat, chat: &mut ConversationCore, messages: &[Value]| {
+            let runner = host.session.runner.as_mut().unwrap();
+            for message in messages {
+                runner
+                    .client
+                    .handle_message(message.clone(), chat, 1909, 1)
+                    .unwrap();
+            }
+            runner.last_turn_activity_at = Some(silent_since);
+            host.session
+                .poll_agent(chat, &mut AgentPollBudget::for_ui_turn(), false)
+                .unwrap();
+            chat.status.clone()
+        };
+        let call = |kind: &str| {
+            json!({"type": kind, "toolCallId": "call_1", "toolName": "bash",
+                "args": {"command": "make check"}})
+        };
+        assert_eq!(
+            after(
+                &mut host,
+                &mut chat,
+                &[json!({"type": "agent_start"}), call("tool_execution_start")]
+            ),
+            ChatStatus::Streaming
+        );
+        assert_eq!(
+            after(
+                &mut host,
+                &mut chat,
+                &[
+                    call("tool_execution_end"),
+                    json!({"type": "turn_start"}),
+                    json!({"type": "auto_retry_start", "attempt": 1, "maxAttempts": 3,
+                        "delayMs": 2000, "errorMessage": "terminated"}),
+                ]
+            ),
+            ChatStatus::Stalled
+        );
     }
 
     /// Guards against false stall detection during long-running Claude tools (shell commands,

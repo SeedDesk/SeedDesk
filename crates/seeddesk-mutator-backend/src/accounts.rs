@@ -316,6 +316,7 @@ impl AccountProvider {
             Backend::Codex => Some(Self::Codex),
             Backend::Claude => Some(Self::Claude),
             Backend::Gemini => Some(Self::Gemini),
+            Backend::Pi => None,
         }
     }
 
@@ -1179,6 +1180,7 @@ pub fn account_handover_wait(wait: crate::UsageLimitWait) -> bool {
         return wait.model.backend().is_some();
     }
     match wait.model.backend() {
+        Some(Backend::Pi) => false,
         Some(Backend::Codex) => matches!(
             wait.window,
             Window::Session | Window::Weekly | Window::Account

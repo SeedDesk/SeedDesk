@@ -181,6 +181,8 @@ fn every_provider_is_set_up_against_its_own_cli_and_a_refusal_changes_no_other_c
     );
     ProviderDoubles::install(&home, Backend::Gemini);
     check(&mut window, Backend::Gemini, true);
+    ProviderDoubles::install(&home, Backend::Pi);
+    check(&mut window, Backend::Pi, true);
     assert_eq!(stored_providers(&window), names(&Backend::ALL));
     assert!(window.mutator.settings.provider_errors.is_empty());
 }

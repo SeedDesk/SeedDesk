@@ -1711,6 +1711,7 @@ pub fn test_chat_host_runtime(
             codex: PathBuf::from("/bin/false"),
             claude: PathBuf::from("/bin/false"),
             gemini: PathBuf::from("/bin/false"),
+            pi: PathBuf::from("/bin/false"),
             rediscover: false,
         },
         usage_store,
@@ -1907,6 +1908,7 @@ pub fn install_test_prepared_chat_request_with_launches(
             RecordedBackend::Codex => "01931ab7-7a90-7ee0-8000-000000000001".to_owned(),
             RecordedBackend::RetiredCursor => "01931ab7-7a90-7ee0-8000-000000000002".to_owned(),
             RecordedBackend::Gemini => "01931ab7-7a90-7ee0-8000-000000000005".to_owned(),
+            RecordedBackend::Pi => "01931ab7-7a90-7ee0-8000-000000000006".to_owned(),
         },
     };
     let mut consent = prepared_chat_consent_projection_for_launches(
@@ -1988,6 +1990,7 @@ pub fn install_test_diagnostic_request(
                 RecordedBackend::Codex => "01931ab7-7a90-7ee0-8000-000000000003".to_owned(),
                 RecordedBackend::RetiredCursor => "01931ab7-7a90-7ee0-8000-000000000004".to_owned(),
                 RecordedBackend::Gemini => "01931ab7-7a90-7ee0-8000-000000000006".to_owned(),
+                RecordedBackend::Pi => "01931ab7-7a90-7ee0-8000-000000000007".to_owned(),
             },
         });
     let source_turn_epoch = runtime
@@ -2162,6 +2165,7 @@ pub fn test_snapshot_response(text: String) -> ChatHostWireResponse {
                 vm: None,
                 provider_account: None,
                 quarantine: None,
+                pi_models: None,
             },
         }),
     }

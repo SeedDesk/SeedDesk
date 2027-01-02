@@ -617,6 +617,7 @@ fn a_guardian_killed_outright_takes_its_forest_and_a_fresh_one_resumes_every_cha
             Backend::Codex => codex_answer("Continue"),
             Backend::Claude => claude_answer("Continue"),
             Backend::Gemini => gemini_answer("Continue"),
+            Backend::Pi => unreachable!("these guardian chats use the account-backed providers"),
         };
         window.run_until_time_passes(
             &repository,
@@ -672,6 +673,7 @@ fn a_guardian_killed_outright_takes_its_forest_and_a_fresh_one_resumes_every_cha
                 uuid::Uuid::try_parse(session).is_ok(),
                 "the Gemini chat was resumed on unknown session {session}"
             ),
+            Backend::Pi => unreachable!("these guardian chats use the account-backed providers"),
         }
         assert!(
             owned_by(&owner(&store, identity), identity, second.pid),

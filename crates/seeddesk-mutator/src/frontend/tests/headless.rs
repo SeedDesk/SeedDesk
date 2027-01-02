@@ -1704,7 +1704,7 @@ fn wishlist_creation_retirement_clipboard_enrichment_and_foreign_selection() {
         );
 
         h.mutator
-            .create_wishlist_chat(&wishlist_id(2), crate::PickerChoice::ALL[0].agent());
+            .create_wishlist_chat(&wishlist_id(2), crate::PickerChoice::ALL[0].agent(), None);
         h.settle_filesystem();
         let second = store
             .entries()
@@ -6134,7 +6134,7 @@ fn provider_setup_first_screen_usage_and_window_takeover_controls() {
         );
         assert_eq!(
             h.mutator.notice.as_deref(),
-            Some("New Chat needs an AI provider first. Set up Codex, Claude or Gemini in Settings → Providers.")
+            Some("New Chat needs an AI provider first. Set up Codex, Claude, Gemini or Pi in Settings → Providers.")
         );
         let codex = crate::provider_button_area(
             h.mutator.sidebar_width,
@@ -6182,7 +6182,7 @@ fn provider_setup_first_screen_usage_and_window_takeover_controls() {
         h.draw();
         let shown = drawn_lines(&h).join(" ");
         assert!(
-            shown.contains("The Mutator needs an AI provider before it can start a chat: Codex, Claude or Gemini. Set one up first.")
+            shown.contains("The Mutator needs an AI provider before it can start a chat: Codex, Claude, Gemini or Pi. Set one up first.")
                 && shown.contains("Set up a provider")
                 && !shown.contains("Click (+) New Chat")
         );

@@ -8,7 +8,7 @@ use crate::{
     AgentClient, AgentExecutables, AgentIdentity, BuildBrokerAccess, ChatStatus, ChatWorkspace,
     ConversationCore, ProviderProcessLaunch, QueuedAgentEvent, TurnOutcome,
 };
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use std::{
     collections::VecDeque,
     fmt,
@@ -21,6 +21,84 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+
+impl super::ChatHostRuntime {
+    /// Gives this chat the Pi model the person chose. A running Pi is asked to
+    /// switch and answers later, which the next snapshot and the progress line
+    /// show. While Pi has not answered in this chat, the choice is recorded
+    /// too, so every start until then uses it; that alone is enough when no Pi
+    /// runs yet.
+    pub fn answer_pi_model(
+        &mut self,
+        request: &crate::ChatHostWireRequest,
+        provider: &str,
+        model_id: &str,
+    ) -> crate::ChatHostWireResponse {
+        match self.choose_pi_model(provider, model_id) {
+            Ok(()) => self.success(
+                request,
+                crate::ChatHostWirePayload::Command {
+                    outcome: "Changing the Pi model…".to_owned(),
+                    accepted: true,
+                },
+            ),
+            Err(error) => crate::chat_host_error_response(
+                Some(request.request_id.clone()),
+                &self.guardian_epoch,
+                self.revision,
+                format!("{error:#}"),
+            ),
+        }
+    }
+
+    fn choose_pi_model(&mut self, provider: &str, model_id: &str) -> Result<()> {
+        ensure!(
+            matches!(
+                self.core.agent,
+                crate::ChatAgent::Single { model }
+                    if model.backend() == Some(crate::Backend::Pi)
+            ),
+            "Only a Pi chat has a Pi model to choose."
+        );
+        let choice_stands = crate::pi_model_choice_stands(&self.core);
+        let mut name = model_id.to_owned();
+        match self.host.session.runner.as_mut() {
+            Some(runner) => {
+                ensure!(
+                    !runner.stream_ended && !runner.client.stop_started(),
+                    "Pi is stopping in this chat. Choose the model again in a moment."
+                );
+                let (models, _) = runner.client.pi_model_state().context(
+                    "Pi is still starting in this chat. Choose the model again in a moment.",
+                )?;
+                if let Some(model) = models
+                    .iter()
+                    .find(|model| model.provider == provider && model.id == model_id)
+                {
+                    name.clone_from(&model.name);
+                }
+                runner.client.request_pi_model_switch(provider, model_id)?;
+            }
+            None => ensure!(
+                choice_stands,
+                "Pi is not running in this chat. Send a message to start it, then choose the \
+                 model again."
+            ),
+        }
+        if choice_stands {
+            self.host
+                .session
+                .ownership
+                .store
+                .write_pi_model_setting(
+                    &self.host.session.workspace.identity,
+                    &crate::PiModelSetting::new(provider, model_id, name),
+                )
+                .context("The chosen Pi model could not be saved for this chat")?;
+        }
+        Ok(())
+    }
+}
 
 /// Owns the per-process host `HostEgressProxy` and its private `0700` socket
 /// directory for a Quarantine chat. Dropping this guard stops the proxy, joins
@@ -163,6 +241,10 @@ pub fn start_quarantine_egress_proxy(
             )
         }
         crate::Backend::Gemini => (
+            crate::egress_proxy::HostEgressProxy::start(policy, socket_path, alarm_cb),
+            None,
+        ),
+        crate::Backend::Pi => (
             crate::egress_proxy::HostEgressProxy::start(policy, socket_path, alarm_cb),
             None,
         ),
@@ -605,7 +687,127 @@ impl HostTranscriptRecoveryRetry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host::runtime::test_support::{test_pi_runner_with_models, HostTestRig};
     use crate::tests_prelude::*;
+
+    fn pi_rig(chat_id: u64, socket: &str) -> HostTestRig {
+        HostTestRig::single_for_socket(chat_id, AgentModel::first_offered(Backend::Pi), socket)
+    }
+
+    fn pi_model(id: &str) -> crate::agents::PiModel {
+        crate::agents::PiModel {
+            provider: "seeddesk-local".to_owned(),
+            id: id.to_owned(),
+            name: format!("Model {id}"),
+        }
+    }
+
+    fn run_pi(rig: &mut HostTestRig) {
+        rig.runtime.host.session.runner = Some(test_pi_runner_with_models(
+            rig.runtime.core.agent,
+            &rig.identity,
+            pi_model("one"),
+            vec![pi_model("one"), pi_model("two")],
+        ));
+    }
+
+    fn choose(rig: &mut HostTestRig, id: &str) -> crate::ChatHostWireResponse {
+        rig.answer(
+            &uuid::Uuid::new_v4().to_string(),
+            crate::ChatHostWireCommand::SetPiModel {
+                provider: "seeddesk-local".to_owned(),
+                model_id: id.to_owned(),
+            },
+        )
+    }
+
+    fn recorded(rig: &HostTestRig) -> Option<(String, String)> {
+        rig.store
+            .read_pi_model_setting(&rig.identity)
+            .unwrap()
+            .map(|setting| (setting.id, setting.name))
+    }
+
+    #[test]
+    fn a_pi_model_chosen_before_pi_answered_is_recorded_whether_or_not_pi_runs() {
+        let mut rig = pi_rig(984, "i-984-pi-choice.sock");
+        rig.runtime.host.session.runner = None;
+        let response = choose(&mut rig, "two");
+        assert!(response.ok, "{:?}", response.error);
+        assert_eq!(recorded(&rig), Some(("two".to_owned(), "two".to_owned())));
+
+        // A message under way is no answer yet: a restart now would still
+        // find nothing in Pi's own session.
+        run_pi(&mut rig);
+        rig.runtime.core.has_agent_input_ever = true;
+        let response = choose(&mut rig, "one");
+        assert!(response.ok, "{:?}", response.error);
+        assert_eq!(
+            recorded(&rig),
+            Some(("one".to_owned(), "Model one".to_owned()))
+        );
+
+        // A model Pi does not offer changes nothing.
+        let response = choose(&mut rig, "three");
+        assert!(!response.ok);
+        assert_eq!(
+            recorded(&rig),
+            Some(("one".to_owned(), "Model one".to_owned()))
+        );
+    }
+
+    #[test]
+    fn every_start_before_pi_answered_uses_the_chosen_model() {
+        let mut rig = pi_rig(986, "i-986-pi-choice.sock");
+        let response = choose(&mut rig, "two");
+        assert!(response.ok, "{:?}", response.error);
+        let recorded = crate::AgentSession {
+            schema: crate::CHAT_SIDECAR_SCHEMA,
+            backend: crate::RecordedBackend::Pi,
+            id: rig.identity.clone(),
+        };
+        let started_on = |rig: &HostTestRig, launch: crate::AgentLaunch| {
+            rig.runtime
+                .host
+                .session
+                .pi_model_to_start_on(&rig.runtime.core, Backend::Pi, launch)
+                .unwrap()
+                .map(|model| model.id)
+        };
+        let two = Some("two".to_owned());
+        assert_eq!(started_on(&rig, crate::AgentLaunch::Start), two);
+        // A changed setting replaces a Pi nobody has spoken to by resuming the
+        // conversation recorded for it, which Pi itself never wrote down.
+        assert_eq!(started_on(&rig, crate::AgentLaunch::Resume(&recorded)), two);
+        rig.runtime.core.has_agent_input_ever = true;
+        assert_eq!(started_on(&rig, crate::AgentLaunch::Resume(&recorded)), two);
+        rig.runtime.core.has_answered_ever = true;
+        assert_eq!(
+            started_on(&rig, crate::AgentLaunch::Resume(&recorded)),
+            None,
+            "Pi's own session keeps the model once it answered"
+        );
+    }
+
+    #[test]
+    fn once_pi_answered_only_a_running_pi_changes_its_model() {
+        let mut rig = pi_rig(985, "i-985-pi-choice.sock");
+        rig.runtime.core.has_agent_input_ever = true;
+        rig.runtime.core.has_answered_ever = true;
+        run_pi(&mut rig);
+        let response = choose(&mut rig, "two");
+        assert!(response.ok, "{:?}", response.error);
+        assert_eq!(recorded(&rig), None, "Pi's own session keeps the model now");
+
+        rig.runtime.host.session.runner = None;
+        let response = choose(&mut rig, "two");
+        assert!(!response.ok);
+        assert!(response
+            .error
+            .unwrap()
+            .contains("Send a message to start it"));
+        assert_eq!(recorded(&rig), None);
+    }
 
     #[test]
     fn unpublished_agent_process_is_reaped_before_its_startup_error_returns() {

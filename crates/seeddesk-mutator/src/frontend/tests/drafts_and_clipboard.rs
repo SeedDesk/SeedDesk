@@ -2025,6 +2025,56 @@ fn headless_video_recovery_delayed_restoration_and_personal_openings() {
 }
 
 #[test]
+fn trying_a_failed_chat_creation_again_keeps_its_pi_model() {
+    seeddesk_test_seal::seal_test!();
+    let (temporary, root) = test_repository_with_providers();
+    let mut w = HeadlessMutator::open_in(temporary, root);
+    w.settle_filesystem();
+    w.focus();
+    let exec = w.take_disk_queue();
+    let agent = ChatAgent::chosen(AgentModel::first_offered(Backend::Pi));
+    let chosen = crate::ChatHostPiModelWire {
+        provider: "seeddesk-local".to_owned(),
+        id: "two".to_owned(),
+        name: "Two".to_owned(),
+    };
+    w.mutator
+        .start_new_chat_with_pi_model(agent, Some(chosen.clone()))
+        .unwrap();
+    let index = w.mutator.active_chat.unwrap();
+    let identity = w.mutator.chats[index].identity().to_owned();
+    w.type_text("unsent opening");
+    set_provider_enabled(&w, agent, false);
+    step_disk(&mut w, &exec);
+    assert!(matches!(
+        w.mutator.chats[index].shared.liveness,
+        SharedLiveness::NewChatFailed { .. }
+    ));
+    assert_eq!(
+        w.mutator.chats[index].shared.pi_model_choice,
+        Some(chosen.clone())
+    );
+
+    set_provider_enabled(&w, agent, true);
+    w.mutator.submit_input();
+    step_disk(&mut w, &exec);
+    assert_eq!(
+        w.mutator.chats[index].shared.liveness,
+        SharedLiveness::Dormant
+    );
+    assert_eq!(w.mutator.chats[index].shared.pi_model_choice, Some(chosen));
+    assert_eq!(
+        w.mutator
+            .chat_store
+            .read_pi_model_setting(&identity)
+            .unwrap()
+            .map(|setting| setting.id)
+            .as_deref(),
+        Some("two")
+    );
+}
+
+#[test]
 fn provisional_new_chat_creation_retries_and_recovery() {
     seeddesk_test_seal::seal_test!();
 

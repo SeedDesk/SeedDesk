@@ -897,6 +897,10 @@ impl RunningWorld {
                 }
                 let elapsed = self.stepped_at.map_or(0.0, |last| (now - last).max(0.0));
                 self.stepped_at = Some(now);
+                // The module reports its real wake only when this step finishes.
+                // Until then a frame reading the runner must keep presenting, not
+                // see the previous Idle state and stop the next vblank.
+                self.wake = WorldWakeState::Immediate;
                 self.calls.steps += 1;
                 let mut events = std::mem::take(batch);
                 self.events.drain_into(&mut events);

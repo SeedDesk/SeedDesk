@@ -2699,6 +2699,7 @@ mod claude_account_tests {
         runtime.executables = AgentExecutables {
             codex: executable.clone(),
             claude: executable.clone(),
+            pi: executable.clone(),
             gemini: executable,
             rediscover: false,
         };
@@ -3317,6 +3318,7 @@ mod claude_account_tests {
         runtime.executables = AgentExecutables {
             codex: fake_claude.clone(),
             claude: fake_claude.clone(),
+            pi: fake_claude.clone(),
             gemini: fake_claude,
             rediscover: false,
         };
@@ -3517,6 +3519,7 @@ mod claude_account_tests {
         let executables = AgentExecutables {
             codex: executable.clone(),
             claude: executable.clone(),
+            pi: executable.clone(),
             gemini: executable,
             rediscover: false,
         };

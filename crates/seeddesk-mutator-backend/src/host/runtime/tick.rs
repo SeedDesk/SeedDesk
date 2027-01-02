@@ -945,6 +945,59 @@ mod tests {
         );
     }
 
+    /// A Pi model switch changes what the Settings card shows. It touches no
+    /// transcript, workspace or attention state, so the projection notice is
+    /// what tells windows to ask the host for the confirmed model.
+    #[test]
+    fn a_pi_model_change_publishes_a_chat_change_notice() {
+        let pi_model = AgentModel::ALL
+            .into_iter()
+            .find(|model| model.backend() == Some(Backend::Pi))
+            .expect("Pi model is catalogued");
+        let (_temporary, host, chat) = test_hosted_single_chat_for(983, pi_model);
+        let identity = host.session.workspace.identity.clone();
+        let store = host.session.ownership.store.clone();
+        let mut runtime = test_chat_host_runtime(host, chat, EPOCH, NONCE, "i-983-pi-model.sock");
+        let first = crate::agents::PiModel {
+            provider: "seeddesk-local".to_owned(),
+            id: "seeddesk-local-model".to_owned(),
+            name: "SeedDesk Local Model".to_owned(),
+        };
+        let second = crate::agents::PiModel {
+            provider: "seeddesk-local".to_owned(),
+            id: "seeddesk-local-model-two".to_owned(),
+            name: "SeedDesk Local Model Two".to_owned(),
+        };
+        runtime.host.session.runner = Some(
+            crate::host::runtime::test_support::test_pi_runner_with_models(
+                runtime.core.agent,
+                &identity,
+                first.clone(),
+                vec![first, second.clone()],
+            ),
+        );
+        runtime.tick();
+        let _ = store.take_chat_changes();
+
+        let crate::AgentClient::Pi(client) = &mut runtime
+            .host
+            .session
+            .runner
+            .as_mut()
+            .expect("the Pi runner")
+            .client
+        else {
+            unreachable!("the test installed Pi")
+        };
+        client.test_set_current_model(second);
+        runtime.tick();
+        assert_eq!(
+            store.take_chat_changes(),
+            vec![identity],
+            "the confirmed Pi model changed, so windows must ask the host again"
+        );
+    }
+
     /// Guards against polling storms: turns churn between waiting, streaming, and stalled as often
     /// as the provider speaks, so publishing those would force every window to query every working
     /// chat's host.

@@ -35,9 +35,21 @@ ACCEPT_UNREADABLE_AUDITS_ARGUMENT := --accept-unreadable-audits
 else ifneq ($(strip $(ACCEPT_UNREADABLE_AUDITS)),)
 ACCEPT_UNREADABLE_AUDITS_REFUSAL := printf '%s\n' 'ACCEPT_UNREADABLE_AUDITS takes only the value 1.' >&2; exit 2;
 endif
+# RESTART_DESKTOP=1 is the choice to restart the SeedDesk desktop on the
+# computer's screen from a terminal outside it, as over SSH, although that
+# closes the programs open there.
+unexport RESTART_DESKTOP
+MAKEOVERRIDES := $(filter-out RESTART_DESKTOP=%,$(MAKEOVERRIDES))
+RESTART_DESKTOP_REFUSAL :=
+RESTART_DESKTOP_ARGUMENT :=
+ifeq ($(strip $(RESTART_DESKTOP)),1)
+RESTART_DESKTOP_ARGUMENT := --restart-desktop
+else ifneq ($(strip $(RESTART_DESKTOP)),)
+RESTART_DESKTOP_REFUSAL := printf '%s\n' 'RESTART_DESKTOP takes only the value 1.' >&2; exit 2;
+endif
 
 run:
-	@$(ACCEPT_KNOWN_ADVISORIES_REFUSAL)$(ACCEPT_UNREADABLE_AUDITS_REFUSAL)./scripts/run.sh $(ACCEPT_KNOWN_ADVISORIES_ARGUMENT) $(ACCEPT_UNREADABLE_AUDITS_ARGUMENT)
+	@$(ACCEPT_KNOWN_ADVISORIES_REFUSAL)$(ACCEPT_UNREADABLE_AUDITS_REFUSAL)$(RESTART_DESKTOP_REFUSAL)./scripts/run.sh $(ACCEPT_KNOWN_ADVISORIES_ARGUMENT) $(ACCEPT_UNREADABLE_AUDITS_ARGUMENT) $(RESTART_DESKTOP_ARGUMENT)
 
 # The same cleanup and launch without the unit, lint, harness, or VM
 # acceptance layers. A clean checkout standing at exactly the commit some build
@@ -48,7 +60,7 @@ run:
 # build. For quick iteration on a change the full gate has recently covered;
 # make run stays the validated path; root work due names the explicit sudo step.
 run-fast:
-	@$(ACCEPT_KNOWN_ADVISORIES_REFUSAL)$(ACCEPT_UNREADABLE_AUDITS_REFUSAL)./scripts/run.sh --fast $(ACCEPT_KNOWN_ADVISORIES_ARGUMENT) $(ACCEPT_UNREADABLE_AUDITS_ARGUMENT)
+	@$(ACCEPT_KNOWN_ADVISORIES_REFUSAL)$(ACCEPT_UNREADABLE_AUDITS_REFUSAL)$(RESTART_DESKTOP_REFUSAL)./scripts/run.sh --fast $(ACCEPT_KNOWN_ADVISORIES_ARGUMENT) $(ACCEPT_UNREADABLE_AUDITS_ARGUMENT) $(RESTART_DESKTOP_ARGUMENT)
 
 # Takes the newest official SeedDesk commit into a checkout with no commits
 # of its own: lists the incoming commits, asks, fast-forwards to exactly the
@@ -123,6 +135,7 @@ help:
 		'make run-fast    Install/start or restart as the account without validation; reuse a kept runtime or build.' \
 		'make run-fast ACCEPT_KNOWN_ADVISORIES=1  Build even if a dependency has a known security advisory, at your own risk; gates never do.' \
 		'make run-fast ACCEPT_UNREADABLE_AUDITS=1  Build even if a crate only an unreadable audit list might vouch for, at your own risk; gates never do.' \
+		'make run-fast RESTART_DESKTOP=1  From a terminal outside it, as over SSH, restart the SeedDesk desktop on the screen; closes the programs open there.' \
 		'make load-build [ARGS="list | load <n-or-id>"]  List or load saved SeedDesk builds via the host helper.' \
 		'sudo make run-fast / sudo make run  Perform root work: install or update everything SeedDesk and its development need.' \
 		'make test-all    Run the pending Test Jobs; no publication.' \

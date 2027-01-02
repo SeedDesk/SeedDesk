@@ -14,8 +14,7 @@
     "installed-cups-scheduler-account-access": "The ordinary account can read and execute the installed CUPS scheduler, so a private scheduler copy can run.",
     "apparmor-policy-parser": "An installed, usable AppArmor policy parser for the scratch-root policy syntax check without loading kernel policy.",
     "lightdm-wayland-session-tty": "The installed LightDM hands PAM a terminal that exists for a Wayland session, so pam_selinux can open that session with SELinux enforcing.",
-    "archive-rar4-stored-multi-volume": "The selected system 7-Zip engine provides the RAR4 decoder required by stored multi-volume RAR fixtures; this claims no RAR5 or compressed-method coverage.",
-    "pasta-in-loopback-network": "The installed pasta starts in a network with no interface to reach outside through, as every sealed test's network (loopback alone) is, so a sealed test can connect a network namespace with it."
+    "archive-rar4-stored-multi-volume": "The selected system 7-Zip engine provides the RAR4 decoder required by stored multi-volume RAR fixtures; this claims no RAR5 or compressed-method coverage."
   },
   "skips": [
     {
@@ -25,14 +24,6 @@
       "test": "app_sandbox_bus::tests::the_real_pasta_connects_a_sandbox_with_internet_and_ends_with_it",
       "capability": "network-tap-device",
       "reason": "pasta connects the sandbox's network through a network tap device it creates in that namespace"
-    },
-    {
-      "runner": "rust",
-      "package": "seeddesk-private-bus",
-      "target": "lib:seeddesk_private_bus",
-      "test": "app_sandbox_bus::tests::the_real_pasta_connects_a_sandbox_with_internet_and_ends_with_it",
-      "capability": "pasta-in-loopback-network",
-      "reason": "the test starts the real pasta inside its seal, whose network is loopback alone"
     },
     {
       "runner": "rust",
@@ -180,9 +171,6 @@
     },
     "archive-rar4-stored-multi-volume": {
       "kind": "system-7zip-rar4"
-    },
-    "pasta-in-loopback-network": {
-      "kind": "pasta-loopback-network"
     }
   },
   "providers": {
@@ -269,10 +257,6 @@
     "archive-rar4-stored-multi-volume": {
       "name": "the system archive engine RAR4 decoder",
       "none": "The required 7zip package supplies the single archive engine. Some builds omit RAR; decoder support must come from that engine, not a second backend."
-    },
-    "pasta-in-loopback-network": {
-      "name": "a pasta that starts without an outside interface",
-      "none": "The passt package provides pasta; no package is known to make the installed one start where no interface reaches outside, so the probe reads what it does."
     }
   }
 }

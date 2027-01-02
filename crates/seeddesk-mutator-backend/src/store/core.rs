@@ -170,6 +170,11 @@ impl ChatStore {
             .join(format!("{identity}{CHAT_MIXED_SUFFIX}"))
     }
 
+    pub fn pi_model_path(&self, identity: &str) -> PathBuf {
+        self.directory
+            .join(format!("{identity}{CHAT_PI_MODEL_SUFFIX}"))
+    }
+
     pub fn owner_path(&self, identity: &str) -> PathBuf {
         self.directory
             .join(format!("{identity}{CHAT_OWNER_SUFFIX}"))

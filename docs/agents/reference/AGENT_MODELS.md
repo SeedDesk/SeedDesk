@@ -7,17 +7,23 @@ Every model for Mutator chats and automatic repairs is declared in [`src/agent_m
 1. Copy the closest entry in `models` and paste it as the **last** entry.
 2. Assign a new `key` (`<backend>-` followed by lowercase letters, digits, and single hyphens, e.g. `claude-opus56`, `codex-astra2`). Stored chats record it, so it can never change or be reused afterwards.
 3. Set the fields:
-   - `backend`: `codex`, `claude`, or `gemini`.
+   - `backend`: `codex`, `claude`, `gemini`, or `pi`.
    - `provider_id`: model identity Codex, Claude, or Gemini uses to select the model.
    - `label`: what the picker shows under the backend's name (e.g. `Opus 5.6`).
    - `short_label`: shortest name distinguishing it from the backend's other models, for narrow buttons.
    - `usage_family` (optional): family metered together by a provider (e.g. `Opus`, `Fable`) when not `short_label`.
-   - `rates` (Codex/Claude only; Gemini has no `rates`): USD per million tokens; `fast_rates` when CLI fast mode charges differently.
+   - `rates` (Codex/Claude only; Gemini and Pi have no `rates`): USD per million tokens; `fast_rates` when CLI fast mode charges differently.
    - `codex_reasoning_effort` (Codex optional, e.g. `xhigh`): pins effort requested on every start and resume; forms identity `codex:<provider_id>-<effort>`, so the same provider model at another effort is a separate entry.
    - `security_priority` (optional positive int): security models, which only accounts with access may answer—their chats never start, resume, or continue without access and wait instead. Only the highest-`security_priority` offered model per provider is offered. Codex (`Daybreak Blue`) also has `codex_access_program: "daybreakBlue"` (identity `…-daybreakBlue`, requested on every turn) and is offered only while an enabled Codex account's model list confirms the exact model and program. Claude (`Mythos`) has no access program and is offered only while an enabled Claude account is marked Mythos on its Mutator Settings row—a person's mark because Claude Code lists Mythos only when feature flags load (requiring telemetry allowed), and SeedDesk's maintainer decided account readings send no telemetry. The mark drops when signed in as another account.
    - `may_bill_credits` (optional `true`): models some plans bill via paid credits even while included usage has room (as Claude bills Fable once extra usage is on), indistinguishable in usage readings; automatic repairs treat them like Codex credits.
    - `note` (optional): free text for the next reader.
 4. Put the key in `picker` (to replace a model, put it in the old key's place and leave the old entry in `models`). Position sets repair ranking and Flagship status.
+
+### Pi's one entry
+
+Pi runs whatever models the person set up in `~/.pi/agent`, so the catalog holds a single `pi` entry and no list of them. Its `provider_id` only forms the identity `pi:<provider_id>` under which chats record it; it is never given to Pi. The model itself is a provider and an ID from Pi's own list, kept per chat beside this identity. Automatic repairs never choose Pi, because SeedDesk cannot rank a model it does not know.
+
+Pi **>= 1.1.0** is required (`PI_MINIMUM_VERSION` in `crates/seeddesk-mutator-backend/src/agents/providers/pi/protocol.rs`): the first release whose `agent_settled` tells a stopped run from a finished one. Setup refuses older releases, and the copy Pi's own installer keeps in `~/.pi/agent/install`, which a chat's private Pi folder covers.
 
 ## Retire a model
 

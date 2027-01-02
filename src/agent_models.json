@@ -7,7 +7,7 @@
     },
     {
       "heading": "Budget",
-      "models": ["codex-sol61", "codex-luna", "claude-sonnet"]
+      "models": ["codex-sol61", "codex-luna", "claude-sonnet", "pi-local"]
     },
     {
       "heading": "Security Models",
@@ -370,6 +370,14 @@
         "cache_creation": 5.0,
         "cache_creation_1h": 8.0
       }
+    },
+    {
+      "key": "pi-local",
+      "note": "A model served at the person's own OpenAI-compatible endpoint; the Mutator launches Pi against it.",
+      "backend": "pi",
+      "provider_id": "seeddesk-local",
+      "label": "Pi model",
+      "short_label": "Pi"
     }
   ]
 }

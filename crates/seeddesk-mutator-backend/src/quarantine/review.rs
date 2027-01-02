@@ -8,7 +8,7 @@
 
 use std::{collections::BTreeSet, fs, io, os::unix::fs::MetadataExt, path::Path, sync::Mutex};
 
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -219,7 +219,11 @@ pub fn quarantine_warning_count(snapshot: &QuarantineSnapshotWire) -> Quarantine
 /// Refuse unsupported Quarantine backends fail-closed before any network or Git
 /// activity starts.
 pub fn validate_quarantine_model(model: AgentModel) -> Result<()> {
-    let _ = model.active_backend()?;
+    let backend = model.active_backend()?;
+    ensure!(
+        backend != Backend::Pi,
+        "Pi cannot review outside work. Choose a Codex, Claude or Gemini model for this review."
+    );
     Ok(())
 }
 
@@ -1497,33 +1501,40 @@ mod tests {
     }
 
     #[test]
-    fn start_pr_review_rejects_retired_provider_before_ingestion_for_both_lenses() {
+    fn start_pr_review_rejects_unsupported_providers_before_ingestion_for_both_lenses() {
         let (_temporary, canonical) = test_repository();
-        let retired_model = AgentModel::CursorSol;
         let claude_model = AgentModel::first_offered(Backend::Claude);
 
-        for (code_model, security_model) in [
-            (retired_model, None),
-            (claude_model, Some(retired_model)),
-            (retired_model, Some(claude_model)),
+        for (refused_model, reason) in [
+            (AgentModel::CursorSol, "no longer supported"),
+            (
+                AgentModel::first_offered(Backend::Pi),
+                "Pi cannot review outside work",
+            ),
         ] {
-            let called = Arc::new(AtomicBool::new(false));
-            let called_clone = Arc::clone(&called);
-            let request = StartPrReviewRequest {
-                pr_input: "SeedDesk/SeedDesk#99".to_owned(),
-                code_review_model: code_model,
-                security_lens_model: security_model,
-            };
-            let err = start_pr_review_with_ingester(&canonical, &request, |_, _| {
-                called_clone.store(true, Ordering::SeqCst);
-                panic!("ingester must never be called when a retired-provider model is requested");
-            })
-            .unwrap_err();
-            assert!(
-                format!("{err:#}").contains("no longer supported"),
-                "unexpected error: {err:#}"
-            );
-            assert!(!called.load(Ordering::SeqCst));
+            for (code_model, security_model) in [
+                (refused_model, None),
+                (claude_model, Some(refused_model)),
+                (refused_model, Some(claude_model)),
+            ] {
+                let called = Arc::new(AtomicBool::new(false));
+                let called_clone = Arc::clone(&called);
+                let request = StartPrReviewRequest {
+                    pr_input: "SeedDesk/SeedDesk#99".to_owned(),
+                    code_review_model: code_model,
+                    security_lens_model: security_model,
+                };
+                let err = start_pr_review_with_ingester(&canonical, &request, |_, _| {
+                    called_clone.store(true, Ordering::SeqCst);
+                    panic!("ingester must never be called when an unsupported model is requested");
+                })
+                .unwrap_err();
+                assert!(
+                    format!("{err:#}").contains(reason),
+                    "unexpected error: {err:#}"
+                );
+                assert!(!called.load(Ordering::SeqCst));
+            }
         }
     }
 

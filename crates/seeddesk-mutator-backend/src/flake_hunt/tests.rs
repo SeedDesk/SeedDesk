@@ -958,6 +958,26 @@ fn a_hunt_falls_back_to_credits_only_when_nothing_else_of_the_top_row_can_take_i
 }
 
 #[test]
+fn a_hunt_that_could_never_repair_is_refused_before_anything_is_made() {
+    let directory = tempfile::tempdir().unwrap();
+    let error = start(
+        directory.path(),
+        &directory.path().join("shared"),
+        "session",
+        HuntOptions {
+            mode: HuntMode::Repair,
+            repair_model: Some(AgentModel::first_offered(Backend::Pi)),
+        },
+    )
+    .unwrap_err();
+    assert!(
+        format!("{error:#}").starts_with("Pi cannot repair what the hunt finds."),
+        "{error:#}"
+    );
+    assert!(!directory.path().join("shared").exists());
+}
+
+#[test]
 fn an_explicit_model_is_preserved_and_waits_for_its_own_provider() {
     for model in AgentModel::ALL {
         let backend = model.backend().expect("offered model has active backend");

@@ -167,7 +167,8 @@
         "daybreak_blue": "#6fcfff",
         "gemini": "#e9c46a",
         "mixed": "#b39dff",
-        "mythos": "#ff9fc6"
+        "mythos": "#ff9fc6",
+        "pi": "#b4d75a"
       },
       "overlays": {
         "chat_settings_chip": "#2b2f3b",

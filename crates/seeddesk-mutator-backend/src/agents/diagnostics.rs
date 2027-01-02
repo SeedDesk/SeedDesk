@@ -314,6 +314,92 @@ pub fn seal_quarantine_chat_host_stderr(
     .map(Some)
 }
 
+/// How much of a provider's first stderr output is kept to explain a start that failed.
+const KEPT_STARTUP_STDERR_BYTES: usize = 16 * 1024;
+/// The longest reason quoted from it.
+const MAX_STARTUP_REASON_BYTES: usize = 400;
+
+/// The beginning of one provider process's stderr, filled by its diagnostic reader.
+#[derive(Debug, Default)]
+pub struct KeptStartupStderr(seeddesk_wait::Shared<KeptStderr>);
+
+#[derive(Debug, Default)]
+struct KeptStderr {
+    bytes: Vec<u8>,
+    ended: bool,
+}
+
+impl KeptStartupStderr {
+    fn keep(&self, bytes: &[u8]) {
+        self.0.update(|kept| {
+            let room = KEPT_STARTUP_STDERR_BYTES.saturating_sub(kept.bytes.len());
+            kept.bytes
+                .extend_from_slice(&bytes[..bytes.len().min(room)]);
+        });
+    }
+
+    fn end(&self) {
+        self.0.update(|kept| kept.ended = true);
+    }
+
+    /// Waits until everything written to stderr has been kept. Stdout can close first, and the
+    /// reason for a failed start is then still on its way. Bounded, because a process that left
+    /// the sandbox can hold stderr open.
+    pub fn wait_ended(&self) {
+        let timeout = crate::host_pressure::dilated(AGENT_DIAGNOSTIC_FENCE_TIMEOUT);
+        drop(
+            self.0
+                .wait_until(&AGENT_DIAGNOSTIC_FENCE.within(timeout), |kept| kept.ended),
+        );
+    }
+
+    /// The first line that calls itself an error, else the last line that is not a warning.
+    pub fn reason(&self) -> Option<String> {
+        let kept = self.0.lock();
+        let text = String::from_utf8_lossy(&kept.bytes);
+        let lines = || text.lines().map(str::trim).filter(|line| !line.is_empty());
+        let reason = lines()
+            .find_map(|line| line.strip_prefix("Error: "))
+            .or_else(|| lines().rfind(|line| !line.starts_with("Warning:")))?;
+        let end = (0..=reason.len().min(MAX_STARTUP_REASON_BYTES))
+            .rev()
+            .find(|end| reason.is_char_boundary(*end))?;
+        let reason = reason[..end].trim_end_matches('.');
+        (!reason.is_empty()).then(|| reason.to_owned())
+    }
+}
+
+/// A provider's stderr whose beginning is also kept. Ends the kept text with the reader, so a
+/// reader that stopped early never leaves anyone waiting for it.
+struct KeepingStderr<R> {
+    inner: R,
+    kept: Option<std::sync::Arc<KeptStartupStderr>>,
+}
+
+impl<R> KeepingStderr<R> {
+    fn end(&self) {
+        if let Some(kept) = &self.kept {
+            kept.end();
+        }
+    }
+}
+
+impl<R: Read> Read for KeepingStderr<R> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        let count = self.inner.read(bytes)?;
+        if let Some(kept) = &self.kept {
+            kept.keep(&bytes[..count]);
+        }
+        Ok(count)
+    }
+}
+
+impl<R> Drop for KeepingStderr<R> {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AgentDiagnosticDrain {
     Open,
@@ -429,9 +515,9 @@ pub fn drain_queued_agent_diagnostics<R: Read>(
 /// Drains a finite snapshot of ready stderr per fence so a continuously logging agent cannot starve
 /// the turn boundary.
 pub fn run_agent_diagnostic_reader<R, C, A>(
-    mut diagnostics: R,
-    mut control_input: C,
-    mut control_acknowledgement: A,
+    diagnostics: R,
+    control_input: C,
+    control_acknowledgement: A,
     backend: Backend,
     sender: AgentEventSender,
     record: AgentDiagnosticRecord,
@@ -440,8 +526,37 @@ pub fn run_agent_diagnostic_reader<R, C, A>(
     C: Read + AsRawFd,
     A: Write,
 {
+    run_agent_diagnostic_reader_keeping(
+        diagnostics,
+        control_input,
+        control_acknowledgement,
+        backend,
+        sender,
+        record,
+        None,
+    );
+}
+
+/// [`run_agent_diagnostic_reader`], with the beginning of the provider's stderr also put in `kept`.
+pub fn run_agent_diagnostic_reader_keeping<R, C, A>(
+    diagnostics: R,
+    mut control_input: C,
+    mut control_acknowledgement: A,
+    backend: Backend,
+    sender: AgentEventSender,
+    record: AgentDiagnosticRecord,
+    kept: Option<std::sync::Arc<KeptStartupStderr>>,
+) where
+    R: Read + AsRawFd,
+    C: Read + AsRawFd,
+    A: Write,
+{
     let label = backend.label();
     let diagnostic_descriptor = diagnostics.as_raw_fd();
+    let mut diagnostics = KeepingStderr {
+        inner: diagnostics,
+        kept,
+    };
     if let Err(error) = set_agent_diagnostics_nonblocking(diagnostic_descriptor) {
         let _ = sender.try_send(AgentEvent::Failed(format!(
             "configure {label} diagnostics: {error}"
@@ -454,6 +569,9 @@ pub fn run_agent_diagnostic_reader<R, C, A>(
     let mut turn_epoch = 0;
     let mut framer = AgentDiagnosticFramer::default();
     loop {
+        if !diagnostics_open {
+            diagnostics.end();
+        }
         let mut descriptors = [
             libc::pollfd {
                 fd: if diagnostics_open {

@@ -187,6 +187,34 @@ fn a_getty_console_never_satisfies_the_parallel_graphical_session_requirement() 
 }
 
 #[test]
+fn a_login_is_on_the_screen_on_any_terminal_and_of_any_type_but_only_for_its_account() {
+    for (session_type, tty, vt) in [("wayland", "tty2", 2), ("tty", "tty9", 9)] {
+        let login = |remote, active| {
+            let state = if active == "yes" { "active" } else { "online" };
+            let properties = logind_fixture(
+                "c4",
+                1000,
+                "seat0",
+                tty,
+                vt,
+                remote,
+                session_type,
+                "user",
+                active,
+                state,
+                1900,
+            );
+            parse_logind_session("c4", &properties, 500).unwrap()
+        };
+        assert!(login("no", "yes").is_on_screen(1000, vt));
+        assert!(!login("no", "yes").is_on_screen(1001, vt));
+        assert!(!login("no", "yes").is_on_screen(1000, 3));
+        assert!(!login("no", "no").is_on_screen(1000, vt));
+        assert!(!login("yes", "yes").is_on_screen(1000, vt));
+    }
+}
+
+#[test]
 fn target_vt_and_inactive_graphical_sessions_are_not_return_paths() {
     let target = parse_logind_session(
         "target",

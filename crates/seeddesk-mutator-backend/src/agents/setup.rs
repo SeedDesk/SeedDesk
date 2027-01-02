@@ -14,12 +14,16 @@ use std::{
 // for host/Bubblewrap mount contention.
 // Runs off the UI thread and stays bounded even if the CLI never answers.
 pub(crate) const SETUP_PROBE_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_PROBE_OUTPUT_BYTES: usize = 256 * 1024;
+/// Room for every model the picker keeps, whose table row takes some 150 bytes.
+const MAX_PI_MODEL_LIST_BYTES: usize = 1024 * 1024;
 
 pub fn provider_setup_instructions(backend: Backend) -> &'static str {
     crate::localization::text(match backend {
         Backend::Codex => "setup.instructions.codex",
         Backend::Claude => "setup.instructions.claude",
         Backend::Gemini => "setup.instructions.gemini",
+        Backend::Pi => "setup.instructions.pi",
     })
 }
 
@@ -46,6 +50,19 @@ fn claude_release_refusal(version: &str) -> Option<String> {
     })
 }
 
+fn pi_release_refusal(release: [u32; 3]) -> Option<String> {
+    let printed = |release: [u32; 3]| release.map(|part| part.to_string()).join(".");
+    (release < super::PI_MINIMUM_VERSION).then(|| {
+        crate::localization::format_message(
+            "setup.pi_too_old",
+            &[
+                ("minimum", &printed(super::PI_MINIMUM_VERSION)),
+                ("version", &printed(release)),
+            ],
+        )
+    })
+}
+
 pub fn verify_provider_executable(backend: Backend, executable: &Path) -> Result<()> {
     ensure!(
         executable.is_absolute(),
@@ -66,11 +83,21 @@ pub fn verify_provider_executable(backend: Backend, executable: &Path) -> Result
         backend.label(),
         executable.display()
     );
+    if backend == Backend::Pi {
+        ensure!(
+            !super::paths::is_pi_installers_copy(&crate::agent_home_directory()?, executable),
+            crate::localization::format_message(
+                "setup.pi_own_installer",
+                &[("path", &executable.display().to_string())],
+            )
+        );
+    }
     Ok(())
 }
 
 fn valid_version(backend: Backend, text: &str) -> bool {
     let version = match backend {
+        Backend::Pi => return super::pi_release(text).is_some(),
         Backend::Codex => text.strip_prefix("codex-cli "),
         Backend::Claude => text.strip_suffix(" (Claude Code)"),
         Backend::Gemini => {
@@ -94,6 +121,10 @@ fn valid_version(backend: Backend, text: &str) -> bool {
 
 fn authenticated(backend: Backend, stdout: &[u8], stderr: &[u8]) -> bool {
     match backend {
+        Backend::Pi => {
+            // `pi --list-models` names only models whose provider has a key.
+            !super::pi_models_from_list(&String::from_utf8_lossy(stdout)).is_empty()
+        }
         Backend::Codex => String::from_utf8_lossy(stdout)
             .lines()
             .chain(String::from_utf8_lossy(stderr).lines())
@@ -109,6 +140,73 @@ fn authenticated(backend: Backend, stdout: &[u8], stderr: &[u8]) -> bool {
             .and_then(|value| crate::gemini_usage_windows(&value).ok())
             .is_some(),
     }
+}
+
+/// A Pi agent directory holding exactly what a chat's Pi gets, for asking the
+/// host's Pi what a chat could use. Pi reads models from extensions and account
+/// sign-ins as well, and a chat has neither.
+struct PiProbeDirectory {
+    directory: tempfile::TempDir,
+    left_out_notice: Option<String>,
+}
+
+impl PiProbeDirectory {
+    fn prepare() -> Result<Self> {
+        Self::prepare_from(&super::providers::pi::pi_agent_directory()?)
+    }
+
+    fn prepare_from(source: &Path) -> Result<Self> {
+        let configuration = super::providers::pi::PiConfiguration::read(source)?;
+        let directory = tempfile::Builder::new()
+            .prefix("seeddesk-pi-check-")
+            .tempdir()
+            .context("create a folder for checking Pi")?;
+        configuration.place_in(directory.path())?;
+        Ok(Self {
+            directory,
+            left_out_notice: configuration.left_out_notice(),
+        })
+    }
+
+    fn apply(&self, command: &mut Command) {
+        command.env("PI_CODING_AGENT_DIR", self.directory.path());
+    }
+
+    /// `error` of a check, and for one that found no model also the sign-ins
+    /// that do not count, which can be the whole reason.
+    fn explain(&self, error: anyhow::Error) -> anyhow::Error {
+        let text = crate::localization::text("setup.pi_no_models");
+        match &self.left_out_notice {
+            Some(notice) if error.to_string() == text => anyhow::anyhow!("{text} {notice}"),
+            _ => error,
+        }
+    }
+}
+
+/// The models a new Pi chat can start on, read by a bounded `--list-models`
+/// probe for the New Chat and New App picker.
+pub fn pi_chat_models(executable: &Path) -> Result<Vec<super::PiModel>> {
+    verify_provider_executable(Backend::Pi, executable)?;
+    let configuration = PiProbeDirectory::prepare()?;
+    let path = super::provider_search_path(executable)?;
+    let mut command = Command::new(executable);
+    command
+        .args(["--list-models"])
+        .env("PATH", path)
+        .env("LANG", "C.UTF-8");
+    configuration.apply(&mut command);
+    let output = bounded_command_output(
+        &mut command,
+        "list Pi chat models",
+        SETUP_PROBE_TIMEOUT,
+        MAX_PI_MODEL_LIST_BYTES,
+    )?;
+    let models = super::pi_models_from_list(&String::from_utf8_lossy(&output.stdout));
+    if !output.status.success() || models.is_empty() {
+        let text = crate::localization::text("setup.pi_no_models");
+        return Err(configuration.explain(anyhow::anyhow!(text)));
+    }
+    Ok(models)
 }
 
 /// Bounded status probes only: never create a thread, prompt a model, or ask
@@ -164,7 +262,13 @@ fn verify_provider_setup_with_accounts(
         None => None,
     };
     let gemini_store = (backend == Backend::Gemini).then_some(accounts).flatten();
-    verify_provider_setup_with_probe(backend, executable, |args| {
+    // The program itself is checked first: its own refusal says more than one
+    // about a configuration it has never read.
+    verify_provider_executable(backend, executable)?;
+    let pi_configuration = (backend == Backend::Pi)
+        .then(PiProbeDirectory::prepare)
+        .transpose()?;
+    let checked = verify_provider_setup_with_probe(backend, executable, |args| {
         // Never invoke `agy --print /usage` without an existing token on a
         // real installation: unauthenticated `agy` waits 60s for OAuth stdin.
         if backend == Backend::Gemini
@@ -206,6 +310,7 @@ fn verify_provider_setup_with_accounts(
             let path = super::provider_search_path(executable)?;
             if let Some((home, managed, _)) = &account_home {
                 match backend {
+                    Backend::Pi => {}
                     Backend::Codex => {
                         command.env("CODEX_HOME", home);
                         if *managed {
@@ -220,6 +325,9 @@ fn verify_provider_setup_with_accounts(
                 }
             }
             command.args(args).env("PATH", path).env("LANG", "C.UTF-8");
+            if let Some(configuration) = &pi_configuration {
+                configuration.apply(&mut command);
+            }
         }
         if backend == Backend::Gemini && args.first() == Some(&"acp") {
             let mut request = serde_json::to_vec(&super::gemini_initialize_request())?;
@@ -229,7 +337,7 @@ fn verify_provider_setup_with_accounts(
                 "check Gemini chat support",
                 &request,
                 SETUP_PROBE_TIMEOUT,
-                256 * 1024,
+                MAX_PROBE_OUTPUT_BYTES,
             )?;
             if let Some(sandbox) = &gemini_sandbox {
                 sandbox.sync_refreshed_token();
@@ -244,13 +352,21 @@ fn verify_provider_setup_with_accounts(
             &mut command,
             &format!("check {} setup", backend.label()),
             SETUP_PROBE_TIMEOUT,
-            256 * 1024,
+            if backend == Backend::Pi {
+                MAX_PI_MODEL_LIST_BYTES
+            } else {
+                MAX_PROBE_OUTPUT_BYTES
+            },
         )?;
         if let Some(sandbox) = &gemini_sandbox {
             sandbox.sync_refreshed_token();
         }
         Ok(output)
-    })
+    });
+    match pi_configuration {
+        Some(configuration) => checked.map_err(|error| configuration.explain(error)),
+        None => checked,
+    }
 }
 
 fn verify_provider_setup_with_probe(
@@ -283,14 +399,27 @@ fn verify_provider_setup_with_probe(
             anyhow::bail!(refusal);
         }
     }
+    if backend == Backend::Pi {
+        if let Some(refusal) = super::pi_release(&version).and_then(pi_release_refusal) {
+            anyhow::bail!(refusal);
+        }
+    }
     let args: &[&str] = match backend {
         Backend::Codex => &["login", "status"],
         Backend::Claude => &["auth", "status"],
         Backend::Gemini => &["--print", "/usage", "--output-format", "json"],
+        Backend::Pi => &["--list-models"],
     };
     let login = probe(args)?;
-    ensure!(login.status.success() && authenticated(backend, &login.stdout, &login.stderr),
-        "{} is not signed in or could not confirm its account. Run {} in a terminal, then check again in Settings → Providers.", backend.label(), backend.login_command());
+    if backend == Backend::Pi {
+        ensure!(
+            login.status.success() && authenticated(backend, &login.stdout, &login.stderr),
+            crate::localization::text("setup.pi_no_models")
+        );
+    } else {
+        ensure!(login.status.success() && authenticated(backend, &login.stdout, &login.stderr),
+            "{} is not signed in or could not confirm its account. Run {} in a terminal, then check again in Settings → Providers.", backend.label(), backend.login_command());
+    }
     if backend == Backend::Gemini {
         let arguments = super::gemini_arguments(None);
         let args = arguments.iter().map(String::as_str).collect::<Vec<_>>();
@@ -489,6 +618,11 @@ mod tests {
                 } else {
                     r#"{}"#
                 },
+            ),
+            Backend::Pi => (
+                "pi 1.12.0",
+                "--list-models",
+                "provider  model\nseeddesk-local  seeddesk-local-model",
             ),
         };
         seeddesk_atomic_file::write(&executable, format!("#!/bin/sh\ncase \"$*\" in\n--version) printf '%s\\n' '{version}';;\n'{status_args}') printf '%s\\n' '{status}';;\n'acp --stdio --dangerously-skip-permissions --disable-telemetry') read -r request; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"protocolVersion\":1,\"authMethods\":[{{\"id\":\"oauth-personal\"}}],\"agentCapabilities\":{{\"loadSession\":true,\"sessionCapabilities\":{{\"resume\":{{}}}}}}}}}}';;\n*) exit 91;;\nesac\n")).unwrap();
@@ -755,6 +889,7 @@ esac
                 Backend::Codex => "codex-cli 999.0.0",
                 Backend::Claude => "999.0.0 (Claude Code)",
                 Backend::Gemini => "1.5.17",
+                Backend::Pi => "1.12.0",
             };
             let mut calls = Vec::new();
             let error = verify_provider_setup_with_probe(backend, &executable, |args| {
@@ -777,6 +912,7 @@ esac
                     Backend::Codex => "login status",
                     Backend::Claude => "auth status",
                     Backend::Gemini => "--print /usage --output-format json",
+                    Backend::Pi => "--list-models",
                 }
             );
             let error = verify_provider_setup_with_probe(backend, &executable, |_| {
@@ -832,6 +968,80 @@ esac
     }
 
     #[test]
+    fn pi_setup_refuses_a_release_without_what_a_chat_needs() {
+        let temporary = tempfile::tempdir().unwrap();
+        let executable = fake_cli(temporary.path(), Backend::Pi, true);
+        for (version, accepted) in [
+            ("0.99.2", false),
+            ("pi 1.0.3", false),
+            ("1.1.0", true),
+            ("1.1.0-beta.1", true),
+            ("1.12.0", true),
+        ] {
+            let mut calls = Vec::new();
+            let checked = verify_provider_setup_with_probe(Backend::Pi, &executable, |args| {
+                calls.push(args.join(" "));
+                Ok(probe_output(if args == ["--version"] {
+                    version
+                } else {
+                    "provider  model\nlocal  one"
+                }))
+            });
+            if accepted {
+                checked.unwrap();
+                assert_eq!(calls, ["--version", "--list-models"], "{version}");
+            } else {
+                let refusal = checked.unwrap_err().to_string();
+                assert_eq!(
+                    refusal,
+                    format!(
+                        "The Mutator needs Pi 1.1.0 or newer, and this one is {}. Update it with \
+                         npm install -g @earendil-works/pi-coding-agent, then check again in \
+                         Settings → Providers.",
+                        version.trim_start_matches("pi ")
+                    )
+                );
+                assert_eq!(calls, ["--version"], "{version}");
+            }
+        }
+    }
+
+    #[test]
+    fn pi_is_asked_only_about_what_a_chat_can_use() {
+        let source = tempfile::tempdir().unwrap();
+        seeddesk_atomic_file::write(
+            source.path().join("auth.json"),
+            br#"{"anthropic":{"type":"oauth","access":"a","refresh":"r","expires":1}}"#,
+        )
+        .unwrap();
+        seeddesk_atomic_file::write(
+            source.path().join("settings.json"),
+            br#"{"packages":["npm:x"],"defaultModel":"m"}"#,
+        )
+        .unwrap();
+        let probe = PiProbeDirectory::prepare_from(source.path()).unwrap();
+        let mut command = Command::new("/bin/sh");
+        command.args([
+            "-c",
+            "cat \"$PI_CODING_AGENT_DIR/auth.json\" \"$PI_CODING_AGENT_DIR/settings.json\"",
+        ]);
+        probe.apply(&mut command);
+        let output =
+            bounded_command_output(&mut command, "read", SETUP_PROBE_TIMEOUT, 1024).unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            r#"{}{"defaultModel":"m"}"#
+        );
+
+        let no_models = crate::localization::text("setup.pi_no_models");
+        let explained = probe.explain(anyhow::anyhow!(no_models)).to_string();
+        assert!(explained.starts_with(no_models), "{explained}");
+        assert!(explained.contains("anthropic"), "{explained}");
+        let other = probe.explain(anyhow::anyhow!("another failure"));
+        assert_eq!(other.to_string(), "another failure");
+    }
+
+    #[test]
     fn cli_identity_and_authentication_require_explicit_provider_evidence() {
         for backend in Backend::ALL {
             for invalid in [
@@ -881,6 +1091,7 @@ esac
             codex: "/missing-codex".into(),
             claude: "/missing-claude".into(),
             gemini: "/missing-gemini".into(),
+            pi: "/missing-pi".into(),
             rediscover: false,
         };
         assert_eq!(defaults.selected(&store).unwrap().codex, executable);
@@ -916,6 +1127,7 @@ esac
         let executables = AgentExecutables {
             codex: unavailable.clone(),
             claude: unavailable.clone(),
+            pi: unavailable.clone(),
             gemini: unavailable,
             rediscover: false,
         };

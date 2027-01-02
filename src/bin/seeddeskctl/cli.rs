@@ -38,10 +38,14 @@ pub(crate) enum Commands {
         #[arg(long)]
         project_root: Option<PathBuf>,
     },
-    /// Select a console launch or a restart of the calling SeedDesk login.
+    /// Select a console launch or a restart of the SeedDesk login, the caller's own or the one on
+    /// the screen.
     LaunchContext {
         #[arg(long)]
         project_root: PathBuf,
+        /// The person chose to restart a desktop this command was not started in.
+        #[arg(long)]
+        restart_desktop: bool,
     },
     /// Ask a detached user service to install and restart the requested account build.
     RestartAccountBroker {
@@ -294,7 +298,10 @@ pub(crate) fn execute() -> Result<()> {
             Ok(())
         }
         Commands::Preflight { mode, project_root } => preflight(mode, project_root.as_deref()),
-        Commands::LaunchContext { project_root } => crate::restart::launch_context(&project_root),
+        Commands::LaunchContext {
+            project_root,
+            restart_desktop,
+        } => crate::restart::launch_context(&project_root, restart_desktop),
         Commands::RestartAccountBroker {
             expected_build_id,
             log_filter,

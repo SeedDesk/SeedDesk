@@ -46,6 +46,7 @@ RECORD_KINDS = frozenset(
         "final",
         "notice",
         "notice_update",
+        "notice_delta",
         "system",
         "failure",
         "instruction",
@@ -157,14 +158,14 @@ def replay(records: Iterable[dict]) -> tuple[dict, list[Message]]:
         if kind in (USER, INSTRUCTION):
             if item is None or (kind, item) not in carrying:
                 start(kind, text, item, at)
-        elif kind in ("delta", "final", "notice"):
+        elif kind in ("delta", "final", "notice", "notice_delta"):
             if item is None:
                 continue
-            speaker = AGENT if kind != "notice" else SYSTEM
+            speaker = SYSTEM if kind in ("notice", "notice_delta") else AGENT
             message = carrying.get((speaker, item))
             if message is None:
                 start(speaker, text, item, at, (model or solo) if speaker == AGENT else None)
-            elif kind == "delta":
+            elif kind in ("delta", "notice_delta"):
                 message.text += text
             else:
                 message.text = text

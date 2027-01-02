@@ -118,7 +118,8 @@ PROGRAMS = ("cargo.sh", "make", "sdscheduler_client.py", "test_jobs.py", "seedde
 #: crates/seeddesk-mutator/src/frontend/headless/hosted.rs, held equal by a test) and a VM guest installs:
 #: programs of the agent's sandbox, which holds none of this repository's test helpers ("What it leaves out").
 PROVIDER_DOUBLES = ("tests/vm/fake_codex.py", "tests/vm/fake_claude.py",
-                    "tests/vm/fake_agy.py", "tests/vm/fake_provider_timing.py", "tests/vm/fake_mcp.py")
+                    "tests/vm/fake_agy.py", "tests/vm/fake_pi.py",
+                    "tests/vm/fake_provider_timing.py", "tests/vm/fake_mcp.py")
 #: Programs that run the next element of the command: their own options are skipped.
 INTERPRETERS = ("python", "python3")
 #: Programs that run a command given after their own options, assignments and one leading value.

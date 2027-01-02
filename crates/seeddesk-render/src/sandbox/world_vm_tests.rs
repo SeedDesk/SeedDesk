@@ -871,6 +871,27 @@ fn a_flood_during_a_slow_step_blocks_nobody_and_the_module_learns_what_was_lost(
 }
 
 #[test]
+fn wake_state_stays_immediate_while_a_step_is_in_flight() {
+    world_hang_guard!("wake state during a step");
+    let (runner, _) = world(&module_of(|_, _| {}, |_, _| {}), EventModes::HISTORY);
+    let held = HeldCall::new(&runner);
+    runner.advance(1.0);
+    held.entered.recv().unwrap();
+    assert_eq!(
+        runner.wake_state(1.0),
+        WorldWakeState::Immediate,
+        "a step in flight keeps the next vblank requested"
+    );
+    held.release.send(()).unwrap();
+    runner.wait_idle();
+    assert_eq!(
+        runner.wake_state(1.0),
+        WorldWakeState::Idle,
+        "a settled module with no requested wake asks for no vblank"
+    );
+}
+
+#[test]
 fn only_a_step_may_play_and_only_a_picture_may_draw() {
     world_hang_guard!("host calls outside their export");
     // The picture tries to sound, wake the world and read events; the step

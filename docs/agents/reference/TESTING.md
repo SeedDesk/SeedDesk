@@ -1876,6 +1876,8 @@ Proofs: `src/compositor/headless/host.rs` verifies test + spawned Python cannot 
 
 **Opt-in Rust toolchain (`seal_test!(rust_toolchain)`):** For compiler-wrapper tests only; keeps only the runner's one exact public Rust installation read-only (no rustup settings, registry caches, or other releases). `seeddesk_test_seal::rust_toolchain()` names it inside the copy—link it into a fixture-owned Rust home and pass that home to the hosted chat. Ordinary sealed tests keep empty toolchain homes. Used by `hosted_app_gates.rs` (app-only maintenance conversation: real formatter, its checked job, lockfile writer).
 
+**Opt-in network tap (`seal_test!(network_tap)`):** For real `pasta` tests only (gated on `network-tap-device`); additionally binds `/dev/net/tun` into the sealed `/dev` and creates a private `veth` pair (`seal0`/`seal0p`) with `203.0.113.1/24` and an IPv4 default route via `203.0.113.254` inside the seal's own network namespace without reaching the host. Ordinary sealed tests keep a loopback-only network namespace and no `/dev/net/tun`.
+
 The seal nests below Bubblewrap with hosted agent sandboxes below it. It requires unprivileged user namespaces and fully visible parent `/proc`/`/sys`; unsupported hosts fail explicitly rather than running unsealed.
 
 #### Failure evidence of native media tests

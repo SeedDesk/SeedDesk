@@ -1,14 +1,14 @@
 use super::{
     delivery::{
         claude_delivery_evidence, codex_delivery_evidence, gemini_delivery_evidence,
-        ProviderDeliveryEvidence,
+        pi_delivery_evidence, ProviderDeliveryEvidence,
     },
     events::AgentEventReceiver,
     identity::AgentIdentity,
     launch::{AgentExecutables, AgentLaunch, ProviderProcessLaunch},
     model::Backend,
     providers::codex::collaboration::codex_message_belongs_to_root,
-    providers::{ClaudeClient, CodexClient, GeminiClient},
+    providers::{pi_message_ends_turn, ClaudeClient, CodexClient, GeminiClient, PiClient},
     transport::agent_message_is_turn_activity,
 };
 use crate::{
@@ -23,6 +23,7 @@ pub enum AgentClient {
     Codex(CodexClient),
     Claude(ClaudeClient),
     Gemini(GeminiClient),
+    Pi(PiClient),
 }
 impl AgentClient {
     pub fn start(
@@ -76,6 +77,14 @@ impl AgentClient {
                 agent.model,
                 provider,
             )?),
+            Backend::Pi => AgentClient::Pi(PiClient::start(
+                executable,
+                workspace,
+                chat_id,
+                build_access,
+                agent.model,
+                provider,
+            )?),
         })
     }
 
@@ -95,6 +104,18 @@ impl AgentClient {
                 .resumed_session_id
                 .as_deref()
                 .filter(|_| !client.ready()),
+            AgentClient::Pi(client) => {
+                (client.resumed && !client.ready).then_some(client.session_id.as_str())
+            }
+        }
+    }
+
+    /// `detail` of a process that ended, with the reason the provider itself
+    /// gave for a start that failed where it gives one.
+    pub fn ended_detail(&self, detail: String) -> String {
+        match self {
+            AgentClient::Pi(client) => client.ended_detail(detail),
+            AgentClient::Codex(_) | AgentClient::Claude(_) | AgentClient::Gemini(_) => detail,
         }
     }
 
@@ -108,6 +129,10 @@ impl AgentClient {
                 (Backend::Gemini, client.session_id.clone()?)
             }
             AgentClient::Gemini(_) => return None,
+            // Pi creates the session before it answers. Until then there is
+            // nothing a later process could take up.
+            AgentClient::Pi(client) if client.ready => (Backend::Pi, client.session_id.clone()),
+            AgentClient::Pi(_) => return None,
         };
         Some(AgentSession {
             schema: CHAT_SIDECAR_SCHEMA,
@@ -121,6 +146,7 @@ impl AgentClient {
             AgentClient::Codex(client) => &client.process.events,
             AgentClient::Claude(client) => &client.process.events,
             AgentClient::Gemini(client) => &client.process.events,
+            AgentClient::Pi(client) => &client.process.events,
         }
     }
 
@@ -131,6 +157,7 @@ impl AgentClient {
             AgentClient::Codex(client) => client.process.process_identity(),
             AgentClient::Claude(client) => client.process.process_identity(),
             AgentClient::Gemini(client) => client.process.process_identity(),
+            AgentClient::Pi(client) => client.process.process_identity(),
         }
     }
 
@@ -144,7 +171,7 @@ impl AgentClient {
                 .account
                 .as_ref()
                 .is_some_and(|account| account.recovery_requested.is_some()),
-            AgentClient::Claude(_) => false,
+            AgentClient::Claude(_) | AgentClient::Pi(_) => false,
         }
     }
 
@@ -159,6 +186,34 @@ impl AgentClient {
             }
             AgentClient::Claude(client) => client.ready,
             AgentClient::Gemini(client) => client.ready(),
+            AgentClient::Pi(client) => client.ready,
+        }
+    }
+
+    /// The Pi session's current model and every chat model it offers, while
+    /// its process is alive. Other providers have no Pi model selector.
+    pub fn pi_model_state(
+        &self,
+    ) -> Option<(&[crate::agents::PiModel], Option<&crate::agents::PiModel>)> {
+        let AgentClient::Pi(client) = self else {
+            return None;
+        };
+        if !client.ready || client.available_models.is_empty() {
+            return None;
+        }
+        Some((
+            client.available_models.as_slice(),
+            client.current_model.as_ref(),
+        ))
+    }
+
+    /// Asks this chat's Pi session to switch models. Only Pi accepts it.
+    pub fn request_pi_model_switch(&mut self, provider: &str, model_id: &str) -> Result<()> {
+        match self {
+            AgentClient::Pi(client) => client.request_model_switch(provider, model_id),
+            AgentClient::Codex(_) | AgentClient::Claude(_) | AgentClient::Gemini(_) => {
+                bail!("Only a Pi chat can switch its Pi model")
+            }
         }
     }
 
@@ -167,6 +222,7 @@ impl AgentClient {
             AgentClient::Codex(client) => client.process.mark_startup_complete(),
             AgentClient::Claude(client) => client.process.mark_startup_complete(),
             AgentClient::Gemini(client) => client.process.mark_startup_complete(),
+            AgentClient::Pi(client) => client.process.mark_startup_complete(),
         }
     }
 
@@ -176,6 +232,10 @@ impl AgentClient {
             AgentClient::Codex(client) => client.process.begin_fenced_termination(),
             AgentClient::Claude(client) => client.process.begin_fenced_termination(),
             AgentClient::Gemini(client) => {
+                client.cancel();
+                client.process.begin_fenced_termination();
+            }
+            AgentClient::Pi(client) => {
                 client.cancel();
                 client.process.begin_fenced_termination();
             }
@@ -190,6 +250,7 @@ impl AgentClient {
             AgentClient::Claude(client) => &client.process,
             AgentClient::Gemini(client) => &client.process,
             AgentClient::Codex(_) => return None,
+            AgentClient::Pi(_) => return None,
         };
         process.provider_state.as_ref()?.park_marker_directory()
     }
@@ -197,14 +258,14 @@ impl AgentClient {
     pub fn gemini_park_yield_directory(&self) -> Option<&std::path::Path> {
         match self {
             AgentClient::Gemini(_) => self.park_arm_directory(),
-            AgentClient::Codex(_) | AgentClient::Claude(_) => None,
+            AgentClient::Codex(_) | AgentClient::Claude(_) | AgentClient::Pi(_) => None,
         }
     }
 
     pub fn cancel_parked_gemini_yield(&mut self) -> bool {
         match self {
             AgentClient::Gemini(client) => client.cancel_parked_yield(),
-            AgentClient::Codex(_) | AgentClient::Claude(_) => false,
+            AgentClient::Codex(_) | AgentClient::Claude(_) | AgentClient::Pi(_) => false,
         }
     }
 
@@ -213,7 +274,7 @@ impl AgentClient {
     pub fn charge_unreported_spend(&mut self, chat: &mut ConversationCore) -> bool {
         match self {
             AgentClient::Claude(client) => client.stream.charge_unreported(chat),
-            AgentClient::Codex(_) | AgentClient::Gemini(_) => false,
+            AgentClient::Codex(_) | AgentClient::Gemini(_) | AgentClient::Pi(_) => false,
         }
     }
 
@@ -222,6 +283,7 @@ impl AgentClient {
             AgentClient::Codex(client) => client.process.poll_fenced_termination(),
             AgentClient::Claude(client) => client.process.poll_fenced_termination(),
             AgentClient::Gemini(client) => client.process.poll_fenced_termination(),
+            AgentClient::Pi(client) => client.process.poll_fenced_termination(),
         }
     }
 
@@ -231,6 +293,7 @@ impl AgentClient {
             AgentClient::Codex(client) => client.process.wait_for_fenced_termination(),
             AgentClient::Claude(client) => client.process.wait_for_fenced_termination(),
             AgentClient::Gemini(client) => client.process.wait_for_fenced_termination(),
+            AgentClient::Pi(client) => client.process.wait_for_fenced_termination(),
         }
     }
 
@@ -239,6 +302,7 @@ impl AgentClient {
             AgentClient::Codex(client) => client.process.fenced_termination_started(),
             AgentClient::Claude(client) => client.process.fenced_termination_started(),
             AgentClient::Gemini(client) => client.process.fenced_termination_started(),
+            AgentClient::Pi(client) => client.process.fenced_termination_started(),
         }
     }
 
@@ -247,6 +311,7 @@ impl AgentClient {
             AgentClient::Codex(client) => client.submit(text, turn_epoch),
             AgentClient::Claude(client) => client.submit(text, turn_epoch),
             AgentClient::Gemini(client) => client.submit(text, turn_epoch),
+            AgentClient::Pi(client) => client.submit(text, turn_epoch),
         }
     }
 
@@ -255,6 +320,7 @@ impl AgentClient {
             AgentClient::Codex(client) => client.process.abandon_pending_fence(),
             AgentClient::Claude(client) => client.process.abandon_pending_fence(),
             AgentClient::Gemini(client) => client.process.abandon_pending_fence(),
+            AgentClient::Pi(client) => client.process.abandon_pending_fence(),
         }
     }
 
@@ -265,6 +331,7 @@ impl AgentClient {
             AgentClient::Codex(client) => client.process.input.fence_without_request(turn_epoch),
             AgentClient::Claude(client) => client.process.input.fence_without_request(turn_epoch),
             AgentClient::Gemini(client) => client.process.input.fence_without_request(turn_epoch),
+            AgentClient::Pi(client) => client.process.input.fence_without_request(turn_epoch),
         }
     }
 
@@ -273,6 +340,7 @@ impl AgentClient {
             AgentClient::Codex(client) => client.can_steer(),
             AgentClient::Claude(client) => client.can_steer(),
             AgentClient::Gemini(client) => client.can_steer(),
+            AgentClient::Pi(client) => client.can_steer(),
         }
     }
 
@@ -281,6 +349,7 @@ impl AgentClient {
             AgentClient::Codex(client) => client.steer(text),
             AgentClient::Claude(client) => client.steer(text),
             AgentClient::Gemini(client) => client.steer(text),
+            AgentClient::Pi(client) => client.steer(text),
         }
     }
 
@@ -289,6 +358,7 @@ impl AgentClient {
             AgentClient::Codex(client) => client.turn_active,
             AgentClient::Claude(client) => client.turn_active,
             AgentClient::Gemini(client) => client.prompt_request_id.is_some(),
+            AgentClient::Pi(client) => client.turn_active,
         }
     }
 
@@ -299,17 +369,19 @@ impl AgentClient {
                     && agent_message_is_turn_activity(Backend::Codex, message)
             }
             AgentClient::Claude(_) => agent_message_is_turn_activity(Backend::Claude, message),
+            AgentClient::Pi(_) => agent_message_is_turn_activity(Backend::Pi, message),
             AgentClient::Gemini(client) => client.is_turn_activity(message),
         }
     }
 
-    /// True when waiting on explicit tool lifecycles rather than the model service: Claude and
-    /// Gemini report tool start/completion, whereas Codex can leave a terminal command running
+    /// True when waiting on explicit tool lifecycles rather than the model service: Claude, Gemini
+    /// and Pi report tool start/completion, whereas Codex can leave a terminal command running
     /// after its model moved on.
     pub fn awaits_tool_results(&self) -> bool {
         match self {
             AgentClient::Claude(client) => client.stream.awaits_tool_results(),
             AgentClient::Gemini(client) => client.stream.awaits_tool_results(),
+            AgentClient::Pi(client) => client.stream.awaits_tool_results(),
             AgentClient::Codex(_) => false,
         }
     }
@@ -321,6 +393,7 @@ impl AgentClient {
                     && message.get("method").and_then(Value::as_str) == Some("turn/completed")
             }
             AgentClient::Claude(_) => message.get("type").and_then(Value::as_str) == Some("result"),
+            AgentClient::Pi(_) => pi_message_ends_turn(message),
             AgentClient::Gemini(client) => client.is_terminal_turn_message(message),
         }
     }
@@ -347,11 +420,18 @@ impl AgentClient {
                 disposition,
                 message,
             ),
+            AgentClient::Pi(client) => pi_delivery_evidence(
+                client.prompt_request_id.as_deref(),
+                client.pending_steer_request_id.as_deref(),
+                disposition,
+                message,
+            ),
         }
     }
 
     pub fn clear_turn(&mut self) {
         match self {
+            AgentClient::Pi(client) => client.clear_turn(),
             AgentClient::Codex(client) => {
                 client.turn_active = false;
                 client.turn_id = None;
@@ -385,6 +465,7 @@ impl AgentClient {
             AgentClient::Gemini(client) => {
                 client.handle_message(message, chat, chat_id, turn_epoch)
             }
+            AgentClient::Pi(client) => client.handle_message(message, chat, chat_id, turn_epoch),
         }
     }
 }

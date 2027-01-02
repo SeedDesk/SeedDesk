@@ -236,6 +236,7 @@ impl HeadlessMutator {
                 codex: absent.join("codex"),
                 claude: absent.join("claude"),
                 gemini: absent.join("agy"),
+                pi: absent.join("pi"),
                 rediscover: false,
             },
         )

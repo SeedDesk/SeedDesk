@@ -1,7 +1,7 @@
 use super::model::Backend;
 use super::providers::{
     claude_assistant_is_error, claude_message_is_subagent,
-    gemini::stream::gemini_update_is_synthetic_error_banner,
+    gemini::stream::gemini_update_is_synthetic_error_banner, pi_message_is_turn_activity,
 };
 use crate::{ChatStatus, ConversationCore};
 use anyhow::{ensure, Context, Result};
@@ -60,6 +60,13 @@ pub fn agent_transport_problem(line: &str, backend: Backend) -> Option<String> {
                 || lower.contains("antigravity")
                 || lower.contains("gemini api")
         }
+        Backend::Pi => {
+            lower.contains("connection refused")
+                || lower.contains("econnrefused")
+                || lower.contains("connection reset")
+                || lower.contains("network error")
+                || lower.contains("timed out")
+        }
     };
     if !model_transport {
         return None;
@@ -85,6 +92,7 @@ pub fn agent_transport_problem(line: &str, backend: Backend) -> Option<String> {
 
 pub fn agent_message_is_turn_activity(backend: Backend, message: &Value) -> bool {
     match backend {
+        Backend::Pi => pi_message_is_turn_activity(message),
         Backend::Codex => message
             .get("method")
             .and_then(Value::as_str)

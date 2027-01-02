@@ -171,7 +171,9 @@ impl TranscriptRecorder {
         self.unsynced_bytes = self.unsynced_bytes.saturating_add(line.len());
         let immediate = !matches!(
             record,
-            TranscriptRecord::Delta { .. } | TranscriptRecord::NoticeUpdate { .. }
+            TranscriptRecord::Delta { .. }
+                | TranscriptRecord::NoticeUpdate { .. }
+                | TranscriptRecord::NoticeDelta { .. }
         );
         if immediate
             || self.unsynced_bytes >= MAX_TRANSCRIPT_UNSYNCED_BYTES

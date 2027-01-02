@@ -496,6 +496,8 @@ pub(crate) fn render_mutator(
             view.new_app,
             view.new_app_location_hover,
             view.caret_visible,
+            view.picker_pi_model.as_ref(),
+            view.pi_model_list_hovered,
         );
     }
     if let Some(review) = &view.review_pr {
@@ -652,7 +654,15 @@ pub(crate) fn render_mutator(
         render_usage_menu(canvas, width, height, font, menu, hovered);
     }
     if let Some((menu, hovered)) = &view.chat_settings_menu {
-        render_chat_settings_menu(canvas, width, height, font, menu, *hovered);
+        render_chat_settings_menu(
+            canvas,
+            width,
+            height,
+            font,
+            menu,
+            *hovered,
+            view.pi_model_list_hovered,
+        );
     }
     if let Some((menu, hovered)) = view.account_menu {
         render_account_menu(canvas, width, height, font, menu, hovered);

@@ -1,6 +1,7 @@
 use super::accessibility::answers_a_marked_card;
 use super::chat_catalog::unlisted_chat;
 use super::navigation::working_list_places;
+use super::pi_models::PiModelPlace;
 use super::*;
 use crate::clamped_sidebar_width;
 use crate::themed_text;
@@ -273,6 +274,24 @@ impl Mutator {
                 self.press_keep_going(control, position, double);
             }
             Some(ClickTarget::CoordinatorModel(choice)) => self.press_coordinator_model(choice),
+            Some(ClickTarget::PiModelToggle) => {
+                self.toggle_pi_model_list(PiModelPlace::ChatSettings);
+            }
+            Some(ClickTarget::PiModelChoice(row)) => {
+                self.choose_pi_model(PiModelPlace::ChatSettings, row);
+            }
+            Some(ClickTarget::CloseChatSettingsPiModels) => {
+                self.close_pi_model_list(PiModelPlace::ChatSettings);
+            }
+            Some(ClickTarget::PickerPiModelToggle) => {
+                self.toggle_pi_model_list(PiModelPlace::Picker);
+            }
+            Some(ClickTarget::PickerPiModelChoice(row)) => {
+                self.choose_pi_model(PiModelPlace::Picker, row);
+            }
+            Some(ClickTarget::ClosePickerPiModels) => {
+                self.close_pi_model_list(PiModelPlace::Picker);
+            }
             Some(ClickTarget::ChatSettingsCard) => {}
             Some(ClickTarget::CloseChatSettingsMenu) => self.close_chat_settings_menu(),
             Some(ClickTarget::NewChat) => self.open_picker(),
@@ -975,6 +994,7 @@ impl Mutator {
         form.location_list = match form.location_list {
             Some(_) => None,
             None => {
+                self.picker_pi_model_list = None;
                 let mut list = NewAppLocationList::default();
                 list.highlight(form.location, visible);
                 Some(list)
@@ -4121,6 +4141,9 @@ impl Mutator {
                 .new_app
                 .as_ref()
                 .is_some_and(|form| form.location_list.is_some()),
+            picker_pi_model_list_open: self.open_pi_model_list() == Some(PiModelPlace::Picker),
+            chat_settings_pi_model_list_open: self.open_pi_model_list()
+                == Some(PiModelPlace::ChatSettings),
             changed_files_open: self.changed_files_open(),
             picture_viewer_open: self.picture_viewer_open(),
             picker_open: self.picker.is_some(),
@@ -4146,6 +4169,10 @@ impl Mutator {
             EscapeOutcome::CloseChangedFiles => self.close_changed_files(),
             EscapeOutcome::ClosePictureViewer => self.close_picture_viewer(),
             EscapeOutcome::CloseNewAppLocations => self.close_new_app_location_list(),
+            EscapeOutcome::ClosePickerPiModels => self.close_pi_model_list(PiModelPlace::Picker),
+            EscapeOutcome::CloseChatSettingsPiModels => {
+                self.close_pi_model_list(PiModelPlace::ChatSettings);
+            }
             EscapeOutcome::ClosePicker => self.close_picker(),
             EscapeOutcome::CancelRename => self.cancel_chat_rename(),
             EscapeOutcome::LeaveMergeManager => self.leave_merge_manager(),

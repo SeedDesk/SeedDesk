@@ -40,11 +40,12 @@ enum MutatorLegacyBackend {
 
 impl MutatorChatModelHeader {
     fn backend(&self) -> Option<MutatorLegacyBackend> {
-        self.0.recorded_backend().map(|backend| match backend {
-            RecordedRepairBackend::Codex => MutatorLegacyBackend::Codex,
-            RecordedRepairBackend::Claude => MutatorLegacyBackend::Claude,
-            RecordedRepairBackend::RetiredCursor => MutatorLegacyBackend::Cursor,
-            RecordedRepairBackend::Gemini => MutatorLegacyBackend::Gemini,
+        self.0.recorded_backend().and_then(|backend| match backend {
+            RecordedRepairBackend::Codex => Some(MutatorLegacyBackend::Codex),
+            RecordedRepairBackend::Claude => Some(MutatorLegacyBackend::Claude),
+            RecordedRepairBackend::RetiredCursor => Some(MutatorLegacyBackend::Cursor),
+            RecordedRepairBackend::Gemini => Some(MutatorLegacyBackend::Gemini),
+            RecordedRepairBackend::Pi => None,
         })
     }
 }

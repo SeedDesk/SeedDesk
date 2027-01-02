@@ -141,6 +141,16 @@ fn indexed_history_replays_the_same_messages_after_recurring_items_and_model_cha
             model: AgentModel::ClaudeOpus,
             fed: 0,
         },
+        TranscriptRecord::NoticeDelta {
+            item: "streamed".to_owned(),
+            text: "first ".to_owned(),
+            at_unix_ms: Some(9),
+        },
+        TranscriptRecord::NoticeDelta {
+            item: "streamed".to_owned(),
+            text: "second".to_owned(),
+            at_unix_ms: None,
+        },
     ]);
     let fixture = HistoryFixture::new("00000000000000000000000000002238", &records);
     let mut full = Vec::new();
@@ -184,7 +194,9 @@ fn indexed_history_replays_the_same_messages_after_recurring_items_and_model_cha
         };
         anchor = next;
     }
-    assert_eq!(full.last().unwrap().text, "failed (repeated 5 times)");
+    assert_eq!(full.last().unwrap().text, "first second");
+    assert_eq!(full.last().unwrap().at_unix_ms, Some(9));
+    assert_eq!(full[full.len() - 2].text, "failed (repeated 5 times)");
     let old_horizon = index.horizon;
     fixture.append_raw(b"{\"record\":");
     let (index, _) = fixture.read(Some(index), HistoryAnchor::default(), None);

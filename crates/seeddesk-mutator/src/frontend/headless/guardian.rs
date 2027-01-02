@@ -27,7 +27,7 @@ const WINDOW_SPEC: &str = "SEEDDESK_HEADLESS_WINDOW";
 #[derive(Serialize, Deserialize)]
 struct GuardianSpec {
     repository: PathBuf,
-    providers: [PathBuf; 3],
+    providers: [PathBuf; 4],
     host_launcher: PathBuf,
     window_spec: PathBuf,
 }
@@ -35,23 +35,25 @@ struct GuardianSpec {
 #[derive(Clone, Serialize, Deserialize)]
 struct WindowSpec {
     repository: PathBuf,
-    providers: [PathBuf; 3],
+    providers: [PathBuf; 4],
     control: PathBuf,
 }
 
-fn providers(executables: &AgentExecutables) -> [PathBuf; 3] {
+fn providers(executables: &AgentExecutables) -> [PathBuf; 4] {
     [
         executables.codex.clone(),
         executables.claude.clone(),
         executables.gemini.clone(),
+        executables.pi.clone(),
     ]
 }
 
-fn executables(providers: &[PathBuf; 3]) -> AgentExecutables {
+fn executables(providers: &[PathBuf; 4]) -> AgentExecutables {
     AgentExecutables {
         codex: providers[0].clone(),
         claude: providers[1].clone(),
         gemini: providers[2].clone(),
+        pi: providers[3].clone(),
         rediscover: false,
     }
 }

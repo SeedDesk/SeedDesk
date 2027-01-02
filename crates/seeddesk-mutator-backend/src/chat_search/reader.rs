@@ -327,6 +327,7 @@ fn record_field(kind: &str, key: &str) -> bool {
             "delta" | "final" => matches!(key, "item" | "text" | "model" | "at_unix_ms"),
             "notice" => matches!(key, "item" | "text" | "at_unix_ms"),
             "notice_update" => matches!(key, "item" | "text"),
+            "notice_delta" => matches!(key, "item" | "text" | "at_unix_ms"),
             "system" | "failure" => matches!(key, "text" | "at_unix_ms"),
             "mixed" => key == "from",
             "solo" => matches!(key, "model" | "fed"),

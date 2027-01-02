@@ -1430,6 +1430,23 @@
   "sort.file_jobs": "Nach durch Änderungen gestarteten Aufträgen sortieren",
   "settings.inherit_subagent_limits": "Unteragentenlimit vererben",
   "settings.inherit_subagent_limits_detail": "Neue Kinder übernehmen das Limit. Kindkoordinatoren erben auch diesen Schalter.",
+  "settings.pi_model": "Pi-Modell",
+  "settings.pi_model_value": "Pi-Modell: {value0}",
+  "settings.pi_model_detail": "Ändert das Modell dieses Chats. Pi startet damit bei Ihrer ersten Nachricht.",
+  "settings.pi_model_running_detail": "Ändert das Modell dieses Chats. Pi nutzt es ab seinem nächsten Schritt.",
+  "settings.pi_model_gone_detail": "Pi bietet das Modell dieses Chats nicht mehr an. Wählen Sie ein anderes.",
+  "settings.pi_model_reading": "Modelle werden gelesen …",
+  "settings.pi_model_reading_detail": "Pi listet seine Modelle auf. Das kann ein paar Sekunden dauern.",
+  "settings.pi_model_none": "Pi bietet keine Modelle an",
+  "settings.pi_model_none_detail": "Pi bietet keine Modelle an. Richten Sie eines ein und klicken Sie ins Feld.",
+  "settings.pi_model_failed": "Modelle nicht lesbar",
+  "settings.pi_model_failed_detail": "Pi konnte keine Modelle auflisten. Ein Klick ins Feld versucht es erneut.",
+  "settings.pi_model_not_running": "Sichtbar, wenn Pi läuft",
+  "settings.pi_model_not_running_detail": "Senden Sie eine Nachricht, um Pi zu starten; dann ist das Modell hier wählbar.",
+  "settings.pi_model_picker_keys": "← → ↑ ↓ wählen · Tab führt zum Pi-Modell · Enter startet · Esc bricht ab",
+  "settings.pi_model_outside": "Außerhalb der Pi-Modellliste",
+  "settings.pi_model_default": "Pi-Standard",
+  "settings.pi_model_choose": "Modell auswählen",
   "settings.keep_going": "Weitermachen",
   "settings.keep_going_off_detail": "Erinnert den Agenten bei jedem Anhalten an Ihr Ziel, damit er weiter daran arbeitet.",
   "settings.keep_going_on_detail": "Bei jedem Anhalten wird der Agent an dieses Ziel erinnert:",
@@ -2486,5 +2503,6 @@
     "one": "Der Renderer ist ausgefallen, {count} Bild musste ohne ihn gezeichnet werden.",
     "other": "Der Renderer ist ausgefallen, {count} Bilder mussten ohne ihn gezeichnet werden."
   },
-  "release_gate.hardware.crashes.unreadable": "Die Absturzberichte dieses Computers ließen sich nicht lesen."
+  "release_gate.hardware.crashes.unreadable": "Die Absturzberichte dieses Computers ließen sich nicht lesen.",
+  "p1618": "Lokale Endpunkte melden Token-Nutzung; SeedDesk bepreist sie nicht."
 }

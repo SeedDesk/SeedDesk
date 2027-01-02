@@ -6,7 +6,7 @@ pub(crate) fn usage_row_height() -> i32 {
     themed_metric(|spacing| spacing.sidebar.usage_row_height)
 }
 pub(crate) const USAGE_ROW_GAP: i32 = 6;
-const USAGE_ROWS: i32 = Backend::ALL.len() as i32;
+const USAGE_ROWS: i32 = Backend::ACCOUNT_BACKED.len() as i32;
 /// Baseline height reserved above Merge Manager; extra rows borrow from the chat list above and
 /// unused rows return space to it.
 pub(crate) fn base_usage_panel_height() -> i32 {
@@ -67,7 +67,7 @@ const USAGE_HOVER_MAX_WIDTH: i32 = 260;
 /// windows where Release Gate sits beside Archive).
 #[cfg(test)]
 pub(crate) fn usage_panel_area(sidebar: i32, height: u32) -> Area {
-    usage_panel_area_for_rows(sidebar, height, Backend::ALL.len(), true)
+    usage_panel_area_for_rows(sidebar, height, Backend::ACCOUNT_BACKED.len(), true)
 }
 
 pub(crate) fn usage_panel_area_for_rows(
@@ -90,7 +90,7 @@ pub(crate) fn usage_panel_area_for_rows(
 /// highlights match drawn rows.
 #[cfg(test)]
 pub(crate) fn usage_row_area(panel: Area, row: usize) -> Area {
-    usage_row_area_for_rows(panel, row, Backend::ALL.len())
+    usage_row_area_for_rows(panel, row, Backend::ACCOUNT_BACKED.len())
 }
 
 /// Where the hover card for the usage row drawn at `row` stands.
@@ -988,7 +988,7 @@ pub(crate) fn usage_row_capacity(height: u32, maintainer: bool) -> usize {
     }
     usize::try_from(panel / seeddesk_ui::appearance::metric(16))
         .unwrap_or(0)
-        .clamp(Backend::ALL.len(), MAX_USAGE_ROWS)
+        .clamp(Backend::ACCOUNT_BACKED.len(), MAX_USAGE_ROWS)
 }
 
 /// Effective height for the chat list: adjusts for usage-panel height delta relative to
@@ -1096,10 +1096,11 @@ mod tests {
         let font = test_font();
         let now = 1_786_200_000_000;
         let mut snapshot = seeddesk_workflow::provider_usage::UsageSnapshot::default();
-        for backend in Backend::ALL {
+        for backend in Backend::ACCOUNT_BACKED {
             let labels: &[&str] = match backend {
                 Backend::Codex => &["weekly"],
                 Backend::Claude | Backend::Gemini => &["weekly", "session"],
+                Backend::Pi => &["weekly"],
             };
             let provider = snapshot.provider_mut(backend.usage_provider());
             provider.record_reading(

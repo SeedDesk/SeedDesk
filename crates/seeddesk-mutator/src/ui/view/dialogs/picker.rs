@@ -12,6 +12,8 @@ pub(crate) struct PickerLayout {
     /// Every option's tile, in the order its [`PickerGrid`] offers them. Tier
     /// choices wrap over bounded rows, and the mixed tile spans its row.
     pub(crate) options: Vec<(PickerChoice, Area)>,
+    /// The model dropdown inside the Pi provider's tile, when Pi is offered.
+    pub(crate) pi_model_field: Option<Area>,
     /// Each row's heading, the baseline it is drawn on above that row, and
     /// whether it is the row of security models, whose heading also says what
     /// its chats promise.
@@ -32,6 +34,22 @@ pub(crate) struct PickerTileText {
     pub(crate) headline: (f32, i32),
     pub(crate) subhead: Option<(f32, i32)>,
     pub(crate) description: Option<(f32, i32)>,
+}
+
+/// The Pi provider's model dropdown sits in the lower part of its tile,
+/// clear of the tile's center so a press on the tile itself still starts a Pi
+/// chat on the chosen or default model.
+pub(crate) fn picker_pi_model_field_area(tile: Area) -> Area {
+    let inset = 12_i32.min(tile.width / 8).max(0);
+    let height = (tile.height / 3)
+        .clamp(12, 26)
+        .min(tile.height.saturating_sub(4));
+    Area {
+        x: tile.x + inset,
+        y: tile.y + tile.height - 4 - height,
+        width: (tile.width - inset * 2).max(1),
+        height: height.max(1),
+    }
 }
 
 pub(crate) fn picker_tile_text(height: i32) -> PickerTileText {
@@ -246,7 +264,7 @@ pub(crate) fn picker_layout(
         }
         row_tops.push(current_y);
     }
-    let options = grid
+    let options: Vec<(PickerChoice, Area)> = grid
         .rows()
         .iter()
         .enumerate()
@@ -287,12 +305,33 @@ pub(crate) fn picker_layout(
             )
         })
         .collect();
+    let pi_model_field = options.iter().find_map(|(choice, area)| match choice {
+        PickerChoice::Single(model) if model.backend() == Some(Backend::Pi) => {
+            Some(picker_pi_model_field_area(*area))
+        }
+        _ => None,
+    });
     PickerLayout {
         card,
         options,
+        pi_model_field,
         row_headings,
         form,
     }
+}
+
+/// The models a flake hunt may repair with: New Chat's single models, of the
+/// providers a repair can run on.
+pub(crate) fn repair_picker_grid(
+    enabled: &std::collections::BTreeSet<Backend>,
+    security: crate::SecurityOffer,
+) -> PickerGrid {
+    let repairing = enabled
+        .iter()
+        .copied()
+        .filter(|backend| crate::flake_hunt::repairs_run_on(*backend))
+        .collect();
+    PickerGrid::offering_with_security(&repairing, security).without_mixed()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -311,16 +350,17 @@ pub(in crate::ui::view) fn render_picker(
     new_app: Option<&NewAppForm>,
     location_hover: Option<usize>,
     caret_visible: bool,
+    pi_model: Option<&crate::PickerPiModelView>,
+    pi_list_hovered: Option<usize>,
 ) {
     let theme = mutator_theme();
     let palette = theme.palette();
     let typography = &theme.typography().dialogs;
     let dot_radius = theme.shape().dialogs.picker_backend_dot;
-    let grid = PickerGrid::offering_with_security(enabled_providers, security);
     let grid = if flake_hunt {
-        grid.without_mixed()
+        repair_picker_grid(enabled_providers, security)
     } else {
-        grid
+        PickerGrid::offering_with_security(enabled_providers, security)
     };
     let layout = picker_layout(sidebar, width, height, new_app.is_some(), &grid);
     let pixel_width = i32::try_from(width).unwrap_or(i32::MAX);
@@ -490,6 +530,64 @@ pub(in crate::ui::view) fn render_picker(
                 badge,
             );
         }
+        let is_pi = matches!(
+            choice,
+            PickerChoice::Single(model) if model.backend() == Some(Backend::Pi)
+        );
+        if let Some(pi_model) = pi_model.filter(|_| is_pi) {
+            let field = picker_pi_model_field_area(area);
+            if field.y - area.y >= theme.metric(50) {
+                let description_size = theme
+                    .text(9.5)
+                    .min(theme.text(typography.picker_description) * 0.75);
+                draw_fitted_text(
+                    canvas,
+                    font,
+                    area.x + inset,
+                    field.y - 5,
+                    if pi_model.shown.rows() == 0 {
+                        pi_model.shown.explanation()
+                    } else {
+                        choice.description()
+                    },
+                    text_width_limit,
+                    description_size,
+                    description_color,
+                );
+            }
+            let field_focused = pi_model.lit || pi_model.list.is_some();
+            skins::on(canvas).field(
+                field,
+                &looks::dialogs::new_app_field(field_focused),
+                State::REST.focused(field_focused),
+            );
+            let label_size = theme
+                .text(typography.new_app_field)
+                .min(field.height as f32 * 0.55);
+            let baseline = field.y + field.height / 2 + (label_size * 0.36).round() as i32;
+            let chevron = seeddesk_ui::appearance::metric(7);
+            let chevron_left = field.x + field.width - 8 - chevron;
+            draw_fitted_text(
+                canvas,
+                font,
+                field.x + 8,
+                baseline,
+                &pi_model.shown.field_text(),
+                (chevron_left - field.x - 8 - 4).max(1),
+                label_size,
+                theme.color(palette.field.text),
+            );
+            draw_chevron(
+                canvas,
+                chevron_left,
+                field.y + field.height / 2,
+                true,
+                theme.color(palette.dialogs.new_app_chevron),
+                field.y,
+                field.y + field.height,
+            );
+            continue;
+        }
         for (line, text, color) in [
             (tile.subhead, choice.subhead(), subhead_color),
             (tile.description, choice.description(), description_color),
@@ -518,6 +616,8 @@ pub(in crate::ui::view) fn render_picker(
             panel_text("p0652")
         } else if fleet {
             panel_text("p0653")
+        } else if pi_model.is_some() {
+            panel_text("settings.pi_model_picker_keys")
         } else {
             panel_text("p0654")
         },
@@ -536,6 +636,20 @@ pub(in crate::ui::view) fn render_picker(
                 height,
             );
             render_new_app_location_list(canvas, font, form, &list_layout, location_hover);
+        }
+    }
+    if let (Some(pi_model), Some(field)) = (pi_model, layout.pi_model_field) {
+        if let Some(list) = pi_model.list {
+            crate::ui::view::render_pi_model_list(
+                canvas,
+                font,
+                field,
+                &pi_model.shown,
+                list,
+                pi_list_hovered,
+                width,
+                height,
+            );
         }
     }
 }

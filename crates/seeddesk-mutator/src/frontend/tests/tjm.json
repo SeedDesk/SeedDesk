@@ -659,6 +659,16 @@
     ],
     "flake": true
   },
+  "pi_provider.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
   "plan_card.rs": {
     "jobs": [
       "fmt-seeddesk-mutator",

@@ -189,6 +189,7 @@ mod tests {
             "mutator.models.codex",
             "mutator.models.claude",
             "mutator.models.cursor",
+            "mutator.models.pi",
             "mutator.models.mixed",
             "mutator.models.daybreak_blue",
             "mutator.models.mythos",

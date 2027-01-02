@@ -119,6 +119,15 @@ impl LogindSession {
             && self.leader_start_ticks > 0
     }
 
+    /// Whether the screen shows this login of `uid`'s, of whatever type and on whatever terminal.
+    pub(crate) fn is_on_screen(&self, uid: u32, active_vt: u8) -> bool {
+        self.uid == uid
+            && self.seat == SEAT_NAME
+            && self.vt == active_vt
+            && !self.remote
+            && self.active
+    }
+
     fn to_host_desktop(&self) -> Result<HostDesktopSession> {
         let session = HostDesktopSession {
             id: self.id.clone(),
@@ -245,6 +254,14 @@ pub(crate) fn discover_host_desktop_session(uid: u32) -> Result<HostDesktopSessi
         })
         .collect::<Result<Vec<_>>>()?;
     select_host_desktop_session(uid, active_vt, &sessions)
+}
+
+/// Whether the computer's screen shows login `id` of `uid`'s. One that has ended is not there.
+pub(crate) fn session_is_on_screen(id: &str, uid: u32) -> Result<bool> {
+    match query_logind_session_if_present(id)? {
+        Some(session) => Ok(session.is_on_screen(uid, read_active_vt()?)),
+        None => Ok(false),
+    }
 }
 
 pub(crate) fn persist_host_desktop_session(session: &HostDesktopSession) -> Result<()> {

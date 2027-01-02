@@ -282,6 +282,7 @@ pub fn set_all_executables(runtime: &mut ChatHostRuntime, executable: PathBuf) {
     runtime.executables = AgentExecutables {
         codex: executable.clone(),
         claude: executable.clone(),
+        pi: executable.clone(),
         gemini: executable,
         rediscover: false,
     };
@@ -417,7 +418,26 @@ pub fn runner_pid(runner: &AgentRunner) -> u32 {
         AgentClient::Claude(client) => client.process.child.id(),
         AgentClient::Codex(client) => client.process.child.id(),
         AgentClient::Gemini(client) => client.process.child.id(),
+        AgentClient::Pi(client) => client.process.child.id(),
     }
+}
+
+#[track_caller]
+pub fn test_pi_runner_with_models(
+    agent: ChatAgent,
+    chat_identity: &str,
+    current: crate::agents::PiModel,
+    available: Vec<crate::agents::PiModel>,
+) -> AgentRunner {
+    let identity = AgentIdentity::of_chat(agent, chat_identity)
+        .unwrap()
+        .unwrap();
+    let client = AgentClient::Pi(crate::agents::PiClient::test_pi_client_with_models(
+        identity.model,
+        current,
+        available,
+    ));
+    test_agent_runner(identity, client)
 }
 
 #[track_caller]

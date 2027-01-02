@@ -15,6 +15,7 @@ mod durable_history;
 mod gemini;
 mod helpers;
 mod model_identity;
+mod pi;
 mod process_lifecycle;
 mod queues;
 mod usage;

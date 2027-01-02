@@ -1022,6 +1022,7 @@ mod tests {
             project_root: host.session.workspace.canonical_root.clone(),
             codex: executable.clone(),
             claude: executable.clone(),
+            pi: executable.clone(),
             gemini: executable,
             rediscover_provider_paths: false,
         };
@@ -1058,6 +1059,7 @@ mod tests {
             codex: PathBuf::from("/bin/false"),
             claude: PathBuf::from("/bin/false"),
             gemini: PathBuf::from("/bin/false"),
+            pi: PathBuf::from("/bin/false"),
             rediscover_provider_paths: false,
         }
     }

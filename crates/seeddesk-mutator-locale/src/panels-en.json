@@ -1430,6 +1430,23 @@
   "sort.file_jobs": "Sort by jobs a change starts",
   "settings.inherit_subagent_limits": "Inherit Subagent Limits",
   "settings.inherit_subagent_limits_detail": "New children copy this chat’s limit. Child coordinators inherit this switch too.",
+  "settings.pi_model": "Pi model",
+  "settings.pi_model_value": "Pi model: {value0}",
+  "settings.pi_model_detail": "Changes this chat’s model. Pi starts on it with your first message.",
+  "settings.pi_model_running_detail": "Changes this chat’s model. Pi uses it from its next step on.",
+  "settings.pi_model_gone_detail": "Pi does not offer this chat’s model now. Choose another one.",
+  "settings.pi_model_reading": "Reading Pi’s models…",
+  "settings.pi_model_reading_detail": "Pi is listing its models. That can take a few seconds.",
+  "settings.pi_model_none": "Pi offers no models",
+  "settings.pi_model_none_detail": "Pi offers no models. Set one up in Pi, then press the field again.",
+  "settings.pi_model_failed": "Pi’s models could not be read",
+  "settings.pi_model_failed_detail": "Pi could not list its models. Press the field to try again.",
+  "settings.pi_model_not_running": "Shown while Pi runs",
+  "settings.pi_model_not_running_detail": "Send a message to start Pi; then you can change this chat’s model here.",
+  "settings.pi_model_picker_keys": "← → ↑ ↓ choose · Tab goes to Pi’s model · Enter starts · Esc cancels",
+  "settings.pi_model_outside": "Outside Pi model list",
+  "settings.pi_model_default": "Pi default",
+  "settings.pi_model_choose": "Choose a model",
   "settings.keep_going": "Keep Going",
   "settings.keep_going_off_detail": "Reminds the agent of a goal you set each time it stops, so it keeps working on it.",
   "settings.keep_going_on_detail": "Each time the agent stops, it is reminded of this goal:",
@@ -2486,5 +2503,6 @@
     "one": "The renderer failed, and {count} picture had to be drawn without it.",
     "other": "The renderer failed, and {count} pictures had to be drawn without it."
   },
-  "release_gate.hardware.crashes.unreadable": "The crash reports of this computer could not be read."
+  "release_gate.hardware.crashes.unreadable": "The crash reports of this computer could not be read.",
+  "p1618": "Local endpoints report token usage; SeedDesk does not price them."
 }

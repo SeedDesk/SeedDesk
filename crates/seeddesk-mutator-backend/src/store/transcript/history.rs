@@ -253,9 +253,9 @@ impl HistoryIndex {
             TranscriptRecord::Delta { item, .. } | TranscriptRecord::Final { item, .. } => {
                 Some((item, Speaker::Agent))
             }
-            TranscriptRecord::Notice { item, .. } | TranscriptRecord::NoticeUpdate { item, .. } => {
-                Some((item, Speaker::System))
-            }
+            TranscriptRecord::Notice { item, .. }
+            | TranscriptRecord::NoticeUpdate { item, .. }
+            | TranscriptRecord::NoticeDelta { item, .. } => Some((item, Speaker::System)),
             _ => None,
         };
         if let Some((item, speaker)) = keyed {

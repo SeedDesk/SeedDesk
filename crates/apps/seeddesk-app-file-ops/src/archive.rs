@@ -1493,8 +1493,14 @@ fn explain_failure(action: ArchiveOperation, errors: &[u8]) -> ui::Presented {
             .lines()
             .any(|line| line.trim_start().starts_with(start))
     };
+    let could_not_start = || {
+        ui::Presented::from(ui::owned("The protected archive workspace could not start. Close and reopen File Explorer, then try again.", &[]))
+    };
     if errors.contains("no space left on device") {
         space_reserve::not_enough_space()
+    } else if says("bwrap:") {
+        // Before the permissions: one that Bubblewrap lacks is not one of the archive's.
+        could_not_start()
     } else if errors.contains("permission denied") {
         ui::owned(
             match action {
@@ -1508,10 +1514,10 @@ fn explain_failure(action: ArchiveOperation, errors: &[u8]) -> ui::Presented {
             &[],
         )
         .into()
-    } else if errors.contains("bwrap:") || seeddesk_tool_sandbox::sandbox_starts().is_err() {
+    } else if seeddesk_tool_sandbox::sandbox_starts().is_err() {
         // bwrap launch failure looks like a damaged-archive exit; probe sandbox_starts() to
         // distinguish them.
-        ui::Presented::from(ui::owned("The protected archive workspace could not start. Close and reopen File Explorer, then try again.", &[]))
+        could_not_start()
     } else {
         let reason = if says("error: unsupported method") {
             "archive.unsupported"
@@ -2181,6 +2187,14 @@ mod tests {
                 "archive.incomplete",
             ),
             ("ERROR: CRC Failed : a.txt", "archive.damaged"),
+            (
+                "bwrap: setting up uid map: Permission denied",
+                "The protected archive workspace could not start. Close and reopen File Explorer, then try again.",
+            ),
+            (
+                "ERROR: Cannot open input file : errno=13 : Permission denied : bwrap: a.txt",
+                "File Explorer does not have permission to read the archive.",
+            ),
             (
                 "ERROR: Something new : unsupported method errno=36 crc failed.txt",
                 "The archive is damaged, incomplete, or uses a method this machine does not support.",

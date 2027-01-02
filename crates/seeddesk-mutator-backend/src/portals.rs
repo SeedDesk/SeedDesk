@@ -815,6 +815,7 @@ fn find_terminal_conversation() -> Result<TerminalConversationSource> {
     let claude = std::env::var_os(CLAUDE_CODE_SESSION_ENV);
     let gemini = std::env::var_os(crate::agents::gemini_fork::ANTIGRAVITY_CONVERSATION_ENV);
     match terminal_provider(codex.as_deref(), claude.as_deref(), gemini.as_deref())? {
+        crate::Backend::Pi => anyhow::bail!("a terminal Pi conversation is not discovered yet"),
         crate::Backend::Codex => {
             let session = codex
                 .context("CODEX_THREAD_ID is not set")?
@@ -1419,6 +1420,7 @@ impl RecordedConversation {
                 crate::Backend::Gemini => {
                     crate::agents::gemini_fork::records_fork_result(line, identity)
                 }
+                crate::Backend::Pi => false,
                 crate::Backend::Claude => records_fork_result(line, identity),
             };
             if found {

@@ -3,14 +3,17 @@ use crate::artifacts::probe::{
     current_account_identity, generation_build_id, verify_generation_bundle_paths_with_probe,
     ArtifactProbeSandbox,
 };
-use anyhow::{ensure, Context, Result};
+use anyhow::{anyhow, ensure, Context, Result};
 use seeddesk::{
     locations::{self, RuntimeLocations},
+    login_session,
     runtime_installation::{InstalledRuntime, PreparedInstallation},
+    session_supervisor::{self, BrokerState},
 };
 use std::{
     collections::BTreeMap,
     fs::File,
+    io,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::Duration,
@@ -552,6 +555,71 @@ pub(crate) fn verify_calling_login() -> Result<()> {
     Ok(())
 }
 
+/// A SeedDesk login of this account, and whether its desktop can restart in place.
+#[derive(Debug)]
+pub(crate) struct SeedDeskLogin {
+    pub(crate) id: String,
+    pub(crate) ready: Result<()>,
+}
+
+/// Names the login by its supervisor, or by root's record of the login it prepared when that does
+/// not answer. logind's desktop name cannot: a display manager may leave it empty.
+fn registered_login(
+    uid: u32,
+    supervised: io::Result<(u32, String)>,
+    desktop: impl FnOnce() -> io::Result<BrokerState>,
+    recorded_scope: impl FnOnce() -> io::Result<PathBuf>,
+) -> Option<SeedDeskLogin> {
+    match supervised {
+        Ok((owner, id)) => (owner == uid).then(|| SeedDeskLogin {
+            id,
+            ready: match desktop() {
+                Ok(state) if state.ready && state.token != 0 => Ok(()),
+                Ok(_) => Err(anyhow!("its desktop is not ready")),
+                Err(error) => Err(error.into()),
+            },
+        }),
+        Err(error) => {
+            let scope = recorded_scope().ok()?;
+            let group = scope.strip_prefix(login_session::CONTROL_GROUP_ROOT).ok()?;
+            let login = login_session::session_containing_control_group(&format!(
+                "0::/{}",
+                group.display()
+            ))?;
+            login.belongs_to(uid).then(|| SeedDeskLogin {
+                id: login.id,
+                ready: Err(error.into()),
+            })
+        }
+    }
+}
+
+/// The SeedDesk login of this account that the computer's screen shows, wherever the caller is.
+pub(crate) fn login_on_screen() -> Result<Option<SeedDeskLogin>> {
+    let uid = unsafe { libc::geteuid() };
+    let layout = RuntimeLocations::for_uid(uid)?;
+    let runtime = layout.runtime_directory();
+    let Some(login) = registered_login(
+        uid,
+        session_supervisor::login(runtime).map(|(owner, login)| (owner, login.id)),
+        || session_supervisor::broker_state(runtime),
+        session_supervisor::recorded_login_scope,
+    ) else {
+        return Ok(None);
+    };
+    let on_screen = crate::session::host::session_is_on_screen(&login.id, uid)
+        .context("tell whether SeedDesk is on this computer's screen")?;
+    Ok(on_screen.then_some(login))
+}
+
+/// The login a restart is for: the caller's own, or the one on the screen for a caller outside it.
+pub(crate) fn verify_restart_login() -> Result<()> {
+    let Err(outside) = verify_calling_login() else {
+        return Ok(());
+    };
+    login_on_screen()?.map_or(Err(outside), |login| login.ready)
+}
+
 pub(crate) fn restart_worker(project: &Path, expected_head: &str) -> Result<()> {
     let _staging = crate::restart::account_restart_staging()?;
     require_account_mode()?;
@@ -810,6 +878,46 @@ mod tests {
         let message = format!("{error:#}");
         assert!(message.contains("X server artifact"));
         assert!(message.contains(&source.display().to_string()));
+    }
+
+    #[test]
+    fn a_login_is_named_by_its_supervisor_or_by_roots_record_of_this_account() {
+        let desktop = |ready| {
+            move || {
+                Ok(BrokerState {
+                    token: 7,
+                    ready,
+                    ..BrokerState::default()
+                })
+            }
+        };
+        let silent = || Err(io::Error::other("no supervisor answers"));
+        let unasked = || -> io::Result<PathBuf> { panic!("the supervisor named the login") };
+        let scope = |uid: u32| {
+            move || {
+                Ok(PathBuf::from(format!(
+                    "/sys/fs/cgroup/user.slice/user-{uid}.slice/session-c4.scope"
+                )))
+            }
+        };
+
+        let login = registered_login(1000, Ok((1000, "c2".into())), desktop(true), unasked);
+        let login = login.unwrap();
+        assert_eq!(login.id, "c2");
+        login.ready.unwrap();
+        let starting = registered_login(1000, Ok((1000, "c2".into())), desktop(false), unasked);
+        assert!(starting.unwrap().ready.is_err());
+
+        let recorded = registered_login(1000, silent(), desktop(true), scope(1000)).unwrap();
+        assert_eq!(recorded.id, "c4");
+        let reason = format!("{:#}", recorded.ready.unwrap_err());
+        assert_eq!(reason, "no supervisor answers");
+
+        // Another account's login, and no login at all.
+        assert!(registered_login(1000, Ok((1001, "c2".into())), desktop(true), unasked).is_none());
+        assert!(registered_login(1000, silent(), desktop(true), scope(1001)).is_none());
+        let none = || Err(io::Error::from(io::ErrorKind::NotFound));
+        assert!(registered_login(1000, silent(), desktop(true), none).is_none());
     }
 
     #[test]

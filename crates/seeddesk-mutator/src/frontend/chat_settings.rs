@@ -65,11 +65,17 @@ impl Mutator {
             .iter()
             .filter_map(|identity| self.chats.iter().find(|entry| entry.identity() == identity))
             .collect();
-        let shown = crate::ChatSettingsShown::of(&entries);
+        let mut shown = crate::ChatSettingsShown::of(&entries);
+        if let [entry] = entries.as_slice() {
+            shown.pi_model = self.chat_pi_model_shown(entry);
+        }
         let control = self.question_screen_area(self.chat_settings_control_area());
         Some(crate::ChatSettingsMenu {
             chats: chats.clone(),
             scroll: self.chat_settings_scroll,
+            pi_model_list: self
+                .chat_settings_pi_model_list
+                .filter(|_| shown.pi_model.is_some()),
             at: (control.x, control.y + control.height),
             subagent_choices: entries
                 .iter()
@@ -99,6 +105,8 @@ impl Mutator {
         }
         self.chat_settings_menu = (!chats.is_empty()).then_some(chats);
         self.chat_settings_scroll = 0;
+        self.chat_settings_pi_model_list = None;
+        self.read_opened_card_pi_model();
         self.frames.invalidate();
     }
 
@@ -117,6 +125,7 @@ impl Mutator {
     }
 
     pub(super) fn close_chat_settings_menu(&mut self) {
+        self.chat_settings_pi_model_list = None;
         if self.chat_settings_menu.take().is_some() {
             self.frames.invalidate();
         }

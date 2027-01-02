@@ -1488,6 +1488,39 @@ Recording incident before preparation and keeping it until a chat holds it ensur
 refused/interrupted preparations retry at next failure under the same incident and
 find any already-prepared chat. Recorded via `.prepared-from-app-build-failure`,
 counting toward the 16 unopened automatic investigations.
+### Pi chats
+
+`crates/seeddesk-mutator-backend/src/agents/providers/pi/` drives one `pi --mode rpc`
+process per chat. Its session has the chat's identity.
+
+- **Configuration**: every start writes the chat's private `~/.pi/agent` anew
+  (`configuration.rs`) through `write_private_file`, which never follows a link the
+  agent left there. `models.json` is copied as written; `settings.json` keeps only
+  model, thinking, retry, compaction and timeout settings (`KEPT_SETTINGS`), never
+  packages, extensions, tools, codemode or trust; `auth.json` keeps only API keys.
+  Account sign-ins stay out because a refresh inside one chat would invalidate the
+  person's own, and `!command` keys because the sandbox reaches no password store; the
+  chat and the setup check name what was left out. The picker and the setup check run
+  `pi --list-models` on the same selection. Changes apply at the next start.
+- **Instructions and tools**: the developer instructions are a sealed file handed over
+  with `--append-system-prompt` at every start, `--no-approve` ignores `.pi` folders in
+  the workspace, and `mcp.json` declares only SeedDesk's bridge, with the shared 915 s
+  call limit. The workflow tools the chat's role has (`WORKFLOW_TOOLS`) are declared to
+  the model; it reaches the others through Pi's script tool.
+- **Turns**: a turn lasts from the message to `agent_settled`, through tool rounds,
+  retry pauses and compaction. Its outcome is the last assistant message's
+  `stopReason`. Every message carries `streamingBehavior: "steer"`, which Pi ignores
+  when idle. Text, thinking, tools and compaction count as activity; answers to
+  commands, failed calls and retries do not, so a service that hangs is noticed.
+  Only the model's own content ends a provider wait.
+- **Failures**: overload and connection failures open the ordinary retry waits once Pi
+  gave up its own. Everything else is shown and returns the chat to the person: no
+  account reading could end a wait for a key. A start that fails quotes Pi's error
+  output.
+- **Limits**: an `agent_end` above the 16 MiB frame limit is skipped, since it repeats
+  the run's messages. Every other record keeps the limit. Pi has no park hooks, no
+  subagent limit and no entries in the provider activity journal.
+
 ## Provider waits and queued wakes
 
 When choosing or resuming a chat, a current, nonempty Codex model list excludes

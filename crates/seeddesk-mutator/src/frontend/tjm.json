@@ -468,6 +468,17 @@
       "theme-ratchet"
     ]
   },
+  "pi_models.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend",
+      "theme-ratchet"
+    ]
+  },
   "pointer.rs": {
     "jobs": [
       "fmt-seeddesk-mutator",

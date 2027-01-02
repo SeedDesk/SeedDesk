@@ -134,9 +134,11 @@ impl ChatHostRuntime {
         );
         // VmControl touches neither transcript nor candidate (grant reads the worktree itself or
         // falls back to idle grant), so open-card, auto-update, and post-turn fences must not block
-        // it while the agent works.
+        // it while the agent works. Choosing Pi's model likewise touches only the provider
+        // session and the chat's own record of the choice.
         let vm_decision = matches!(&request.command, ChatHostWireCommand::VmControl { .. });
-        let person_answer = consent_answer || vm_decision;
+        let pi_model = matches!(&request.command, ChatHostWireCommand::SetPiModel { .. });
+        let person_answer = consent_answer || vm_decision || pi_model;
         if self.pending_prepared_chat.is_some()
             && !person_answer
             && !matches!(
@@ -259,6 +261,9 @@ impl ChatHostRuntime {
             // for the whole turn, which the conversion leaves running.
             ChatHostWireCommand::ToSolo { model } if self.solo_keeps_runner(*model) => false,
             ChatHostWireCommand::VmControl { .. } => false,
+            // Choosing Pi's model touches no transcript, candidate or worktree itself; its
+            // progress line can wait for the next snapshot.
+            ChatHostWireCommand::SetPiModel { .. } => false,
             ChatHostWireCommand::Submit { agent: None, .. }
             | ChatHostWireCommand::Instruction { .. }
             | ChatHostWireCommand::WithdrawQueued { .. } => self.post_turn_barrier_holds_messages(),
@@ -1158,6 +1163,9 @@ impl ChatHostRuntime {
             ChatHostWireCommand::CoordinatorDecision { decision } => {
                 self.answer_coordinator_decision(request, decision)
             }
+            ChatHostWireCommand::SetPiModel { provider, model_id } => {
+                self.answer_pi_model(request, provider, model_id)
+            }
             ChatHostWireCommand::KeepGoingMerge {
                 step,
                 merge_manager_socket,
@@ -1567,7 +1575,7 @@ impl ChatHostRuntime {
             };
             match &mut runner.client {
                 AgentClient::Claude(client) => Some(client.stop_background_tasks(&task_ids)),
-                AgentClient::Codex(_) | AgentClient::Gemini(_) => None,
+                AgentClient::Codex(_) | AgentClient::Gemini(_) | AgentClient::Pi(_) => None,
             }
         };
         match sent {

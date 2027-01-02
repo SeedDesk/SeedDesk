@@ -6,6 +6,7 @@ use std::{
     collections::BTreeSet,
     ffi::{OsStr, OsString},
     fs,
+    io::Read,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
@@ -15,6 +16,7 @@ fn command_name(backend: Backend) -> &'static str {
         Backend::Codex => "codex",
         Backend::Claude => "claude",
         Backend::Gemini => "agy",
+        Backend::Pi => "pi",
     }
 }
 
@@ -23,6 +25,7 @@ pub fn configured_provider_path(backend: Backend) -> Result<PathBuf> {
         Backend::Codex => "SEEDDESK_CODEX_PATH",
         Backend::Claude => "SEEDDESK_CLAUDE_PATH",
         Backend::Gemini => "SEEDDESK_GEMINI_PATH",
+        Backend::Pi => "SEEDDESK_PI_PATH",
     };
     if let Some(path) = std::env::var_os(variable) {
         return Ok(path.into());
@@ -108,10 +111,44 @@ fn discover_provider_path(
     }
     // npm can install any of these CLIs under an nvm-managed Node version.
     candidates.extend(nvm_bins(nvm).into_iter().map(|bin| bin.join(name)));
+    // A Pi the sandbox cannot show is chosen only when there is no other, and
+    // is then refused by name.
+    let usable = |path: &&PathBuf| {
+        executable(path) && !(backend == Backend::Pi && is_pi_installers_copy(home, path))
+    };
     candidates
-        .into_iter()
-        .find(|path| executable(path))
+        .iter()
+        .find(usable)
+        .or_else(|| candidates.iter().find(|path| executable(path)))
+        .cloned()
         .unwrap_or(fallback)
+}
+
+/// Whether `launcher` starts the Pi that Pi's own installer keeps in
+/// `~/.pi/agent/install`. A chat's private Pi folder is mounted over
+/// `~/.pi/agent`, so that installation does not exist in its sandbox.
+pub(super) fn is_pi_installers_copy(home: &Path, launcher: &Path) -> bool {
+    const LAUNCHER_HEAD_BYTES: u64 = 4 * 1024;
+    let hidden = home.join(".pi/agent");
+    let hidden = fs::canonicalize(&hidden).unwrap_or(hidden);
+    if fs::canonicalize(launcher).is_ok_and(|resolved| resolved.starts_with(&hidden)) {
+        return true;
+    }
+    // The installer puts a shell script on the command path, which names the
+    // installation it starts.
+    let mut head = Vec::new();
+    let read = fs::File::open(launcher)
+        .and_then(|file| file.take(LAUNCHER_HEAD_BYTES).read_to_end(&mut head));
+    let head = String::from_utf8_lossy(&head);
+    read.is_ok()
+        && head
+            .lines()
+            .next()
+            .filter(|line| line.starts_with("#!"))
+            .is_some_and(|line| line.split_whitespace().any(|word| word.ends_with("sh")))
+        && ["PI_MANAGED_INSTALL_ROOT", ".pi/agent/install"]
+            .iter()
+            .any(|marker| head.contains(marker))
 }
 
 /// The selected launcher's Node installation, including a launcher reached
@@ -197,6 +234,37 @@ mod tests {
     }
 
     #[test]
+    fn the_pi_of_its_own_installer_is_recognised_and_never_preferred() {
+        let temporary = tempfile::tempdir().unwrap();
+        let home = temporary.path();
+        let nvm = home.join(".nvm");
+        let managed = home.join(".pi/agent/install/releases/1.12.0/bin/pi");
+        install(&managed);
+        let launcher = home.join(".local/bin/pi");
+        let npm = home.join("npm/bin/pi");
+        fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+        symlink(&managed, &launcher).unwrap();
+        assert!(is_pi_installers_copy(home, &launcher));
+        let found = |path: Option<&OsStr>| discover_provider_path(Backend::Pi, home, path, &nvm);
+        let npm_bin = npm.parent().map(Path::as_os_str);
+        assert_eq!(found(npm_bin), launcher, "no other Pi is installed");
+        install(&npm);
+        assert!(!is_pi_installers_copy(home, &npm));
+        assert_eq!(found(npm_bin), npm);
+
+        // The installer's launcher is a script that names its installation.
+        fs::remove_file(&launcher).unwrap();
+        seeddesk_atomic_file::write(
+            &launcher,
+            b"#!/bin/sh\nexport PI_MANAGED_INSTALL_ROOT=\"$HOME/.pi/agent/install\"\nexec pi\n",
+        )
+        .unwrap();
+        fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(is_pi_installers_copy(home, &launcher));
+        assert_eq!(found(npm_bin), npm);
+    }
+
+    #[test]
     fn discovery_finds_standard_path_and_numeric_nvm_versions_without_a_fixed_release() {
         let temporary = tempfile::tempdir().unwrap();
         let home = temporary.path();
@@ -244,6 +312,7 @@ mod tests {
             codex: discover_provider_path(Backend::Codex, &home, None, &nvm),
             claude: discover_provider_path(Backend::Claude, &home, None, &nvm),
             gemini: discover_provider_path(Backend::Gemini, &home, None, &nvm),
+            pi: discover_provider_path(Backend::Pi, &home, None, &nvm),
             rediscover: true,
         };
         let selected = || {

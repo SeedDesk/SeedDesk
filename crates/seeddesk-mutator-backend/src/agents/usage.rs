@@ -184,6 +184,7 @@ pub fn transient_provider_error(detail: &str) -> bool {
         "connection closed",
         "connection terminated",
         "socket hang up",
+        "other side closed",
         "econnreset",
         "econnrefused",
         "etimedout",
@@ -377,8 +378,12 @@ pub fn apply_usage_limit_record(wait: &mut Option<UsageLimitWait>, record: &Tran
         TranscriptRecord::System { text, .. } if text == EMPTY_CHAT_STOPPED_MESSAGE => {
             *wait = None;
         }
+        TranscriptRecord::NoticeDelta { item, .. } if item.starts_with(PROGRESS_NOTICE_PREFIX) => {
+            *wait = None;
+        }
         TranscriptRecord::Created { .. }
         | TranscriptRecord::NoticeUpdate { .. }
+        | TranscriptRecord::NoticeDelta { .. }
         | TranscriptRecord::System { .. }
         | TranscriptRecord::Failure { .. }
         | TranscriptRecord::Instruction { .. } => {}

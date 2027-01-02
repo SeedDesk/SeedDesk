@@ -837,6 +837,7 @@ pub fn provider_activity_events(
         Some(Backend::Codex) => codex_activity_events(model, turn, own_chat, message),
         Some(Backend::Claude) => claude_activity_events(model, turn, own_chat, message),
         Some(Backend::Gemini) => acp_activity_events(model, turn, own_chat, message),
+        Some(Backend::Pi) => Vec::new(),
         None => Vec::new(),
     }
 }

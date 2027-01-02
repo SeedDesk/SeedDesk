@@ -66,6 +66,9 @@ pub const CHAT_SESSION_SUFFIX: &str = ".session";
 /// Sidecar tracking per-model backend conversations and transcript feed offsets for mixed chats;
 /// single-agent chats use [`CHAT_SESSION_SUFFIX`] instead.
 pub const CHAT_MIXED_SUFFIX: &str = ".mixed";
+/// The Pi model the person chose for a chat Pi has not answered in yet. Every
+/// start until then is given it; afterwards Pi's own session keeps the model.
+pub const CHAT_PI_MODEL_SUFFIX: &str = ".pi-model";
 /// Compact 22-byte leaf keeps socket paths within SocketAddress length limits.
 pub const SOCKET_TOKEN_COMPACT_BYTES: usize = 22;
 /// Encode all 128 random UUID bits in an unpadded URL-safe base64 leaf, a
@@ -91,6 +94,79 @@ pub struct AgentSession {
     pub schema: u32,
     pub backend: RecordedBackend,
     pub id: String,
+}
+
+/// The Pi model a chat starts on until Pi has answered in it. Provider and ID
+/// identify it exactly; the display name is only for labels.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PiModelSetting {
+    pub schema: u32,
+    pub provider: String,
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+impl PiModelSetting {
+    pub const MAX_FIELD_BYTES: usize = 512;
+
+    pub fn new(
+        provider: impl Into<String>,
+        id: impl Into<String>,
+        name: impl Into<String>,
+    ) -> Self {
+        Self {
+            schema: CHAT_SIDECAR_SCHEMA,
+            provider: provider.into(),
+            id: id.into(),
+            name: name.into(),
+        }
+    }
+
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            self.schema == CHAT_SIDECAR_SCHEMA,
+            "chat Pi model records schema {}; this Mutator supports schema {CHAT_SIDECAR_SCHEMA}",
+            self.schema
+        );
+        for (label, value) in [
+            ("provider", &self.provider),
+            ("id", &self.id),
+            ("name", &self.name),
+        ] {
+            ensure!(
+                value.len() <= Self::MAX_FIELD_BYTES,
+                "chat Pi model {label} exceeds {} bytes",
+                Self::MAX_FIELD_BYTES
+            );
+            ensure!(
+                label == "name" || !value.trim().is_empty(),
+                "chat Pi model has an empty {label}"
+            );
+        }
+        Ok(())
+    }
+
+    pub fn pi_model(&self) -> crate::agents::PiModel {
+        crate::agents::PiModel {
+            provider: self.provider.clone(),
+            id: self.id.clone(),
+            name: if self.name.trim().is_empty() {
+                self.id.clone()
+            } else {
+                self.name.clone()
+            },
+        }
+    }
+}
+
+/// Whether the chat's recorded Pi model still decides what Pi uses. Pi writes
+/// its session down only once a message reached it, so a start before the first
+/// answer, the restart a changed setting causes among them, would otherwise come
+/// back on Pi's default model. The answers a duplicate copied are not Pi's.
+pub fn pi_model_choice_stands(chat: &crate::ConversationCore) -> bool {
+    !chat.has_answered() || chat.pending_duplicate_prefix().is_some()
 }
 
 /// Per-model backend CLI context in a mixed chat; handover feeds only transcript entries after
@@ -246,6 +322,35 @@ impl ChatStore {
         let path = self.session_path(identity);
         self.remove_sidecar(&path, "chat session")
     }
+
+    /// The Pi model chosen for this chat before Pi answered in it, or `None`
+    /// when it starts on Pi's own default model.
+    pub fn read_pi_model_setting(&self, identity: &str) -> Result<Option<PiModelSetting>> {
+        let setting: Option<PiModelSetting> = self.read_sidecar(&self.pi_model_path(identity))?;
+        if let Some(setting) = &setting {
+            setting.validate()?;
+        }
+        Ok(setting)
+    }
+
+    /// Record the model this chat starts Pi on, in place of an earlier choice.
+    pub fn write_pi_model_setting(&self, identity: &str, setting: &PiModelSetting) -> Result<()> {
+        setting.validate()?;
+        let mut contents =
+            serde_json::to_vec(setting).context("encode the chat's Pi model choice")?;
+        contents.push(b'\n');
+        ensure!(
+            contents.len() as u64 <= MAX_CHAT_SIDECAR_BYTES,
+            "encoded Pi model choice exceeds its {MAX_CHAT_SIDECAR_BYTES} byte sidecar limit"
+        );
+        self.replace_sidecar(&self.pi_model_path(identity), &contents)
+    }
+
+    /// Forget the chosen Pi model, so the chat starts on Pi's own default.
+    pub fn clear_pi_model_setting(&self, identity: &str) -> Result<()> {
+        self.remove_sidecar(&self.pi_model_path(identity), "chat Pi model choice")
+    }
+
     /// Reads the mixed-chat roster (empty if absent); a present but untrusted file must error so a
     /// wrong `fed` mark never repeats or skips transcript entries.
     pub fn read_mixed_roster(&self, identity: &str) -> Result<MixedRoster> {

@@ -170,6 +170,9 @@ impl Mutator {
             return;
         }
         self.cancel_local_composition();
+        if self.handle_pi_model_list_key(&event) {
+            return;
+        }
         if self.active_chat_settings_menu().is_some() {
             let step = match event.keysym {
                 Keysym::Page_Down => Some(self.height as i32 / 2),
@@ -423,6 +426,9 @@ impl Mutator {
             return;
         }
         if let Some(highlighted) = self.picker {
+            if self.handle_picker_pi_field_key(&event) {
+                return;
+            }
             if self.new_app.is_some() {
                 self.handle_new_app_key(event, highlighted);
                 return;

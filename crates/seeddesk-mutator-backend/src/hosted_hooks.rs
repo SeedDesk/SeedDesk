@@ -113,6 +113,7 @@ pub fn provider_double_sandbox_inputs(
             Backend::Codex => ".local/bin/codex",
             Backend::Claude => ".local/bin/claude",
             Backend::Gemini => ".local/bin/agy",
+            Backend::Pi => ".local/bin/pi",
         }) == executable
     })?;
     if !fs::read_to_string(executable)
@@ -125,6 +126,7 @@ pub fn provider_double_sandbox_inputs(
         Backend::Codex => "fake_codex.py",
         Backend::Claude => "fake_claude.py",
         Backend::Gemini => "fake_agy.py",
+        Backend::Pi => "fake_pi.py",
     };
     let bin = home.join(".local/bin");
     Some((

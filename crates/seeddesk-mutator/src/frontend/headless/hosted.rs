@@ -22,9 +22,10 @@
 //!   own and run by the host's real adapter inside the real agent sandbox,
 //!   with the double's immediate timing unless a test explicitly owns a
 //!   turn's delivery boundaries through [`HostedChats::hold_codex_turn`];
-//!   [`HeadlessMutator::open_hosted_with`] installs the Claude and Gemini
-//!   doubles beside it (`fake_claude.py`, `fake_agy.py`), each writing
-//!   what it was handed to a log of its own;
+//!   [`HeadlessMutator::open_hosted_with`] installs the Claude, Gemini and Pi
+//!   doubles beside it (`fake_claude.py`, `fake_agy.py`, `fake_pi.py`), each
+//!   writing what it was handed to a log of its own. The Pi double stands
+//!   still where a test says so through [`HostedChats::hold_pi`];
 //! - [`HeadlessMutator::restart_hosted`] does what a SeedDesk restart does to
 //!   the Mutator: the window, the guardian and every host go, and a new
 //!   window starts under a new guardian, in a session of another run
@@ -47,7 +48,7 @@ use crate::guardian::{
 };
 use std::io::{self, BufReader};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 
 #[path = "streaming.rs"]
 pub(crate) mod streaming;
@@ -148,13 +149,31 @@ pub(crate) const HANG_GUARD: Duration = Duration::from_secs(120);
 const PROVIDER_FENCING_STEP: Duration = Duration::from_millis(500);
 
 /// The provider doubles and the two helpers they import.
-const PROVIDER_DOUBLES: [&str; 5] = [
+const PROVIDER_DOUBLES: [&str; 6] = [
     "fake_codex.py",
     "fake_claude.py",
     "fake_agy.py",
+    "fake_pi.py",
     "fake_provider_timing.py",
     "fake_mcp.py",
 ];
+
+/// The endpoint the person configured in Pi, in Pi's own file. The double
+/// offers exactly these models, and no address is ever asked.
+const PI_MODELS: &str = r#"{
+  "providers": {
+    "seeddesk-local": {
+      "baseUrl": "http://127.0.0.1:9/v1",
+      "api": "openai-completions",
+      "apiKey": "fake-pi-key",
+      "models": [
+        {"id": "seeddesk-local-model", "name": "SeedDesk Local Model"},
+        {"id": "seeddesk-local-model-two", "name": "SeedDesk Local Model Two"}
+      ]
+    }
+  }
+}
+"#;
 
 /// The models the Codex double's Prepare-chat triggers ask for, as Claude,
 /// Codex and Gemini: the first model the picker offers on each backend, so the
@@ -175,6 +194,7 @@ impl ProviderDoubles {
             codex: Self::executable(home, Backend::Codex),
             claude: Self::executable(home, Backend::Claude),
             gemini: Self::executable(home, Backend::Gemini),
+            pi: Self::executable(home, Backend::Pi),
             rediscover: false,
         }
     }
@@ -184,6 +204,7 @@ impl ProviderDoubles {
             Backend::Codex => ".local/bin/codex",
             Backend::Claude => ".local/bin/claude",
             Backend::Gemini => ".local/bin/agy",
+            Backend::Pi => ".local/bin/pi",
         })
     }
 
@@ -194,7 +215,13 @@ impl ProviderDoubles {
             Backend::Codex => ".codex",
             Backend::Claude => ".claude",
             Backend::Gemini => ".gemini",
+            Backend::Pi => ".pi",
         })
+    }
+
+    /// Where a Pi whose person lives in `home` reads its models.
+    pub(crate) fn pi_models(home: &Path) -> PathBuf {
+        Self::state(home, Backend::Pi).join("agent/models.json")
     }
 
     pub(crate) fn input_log(home: &Path, backend: Backend) -> PathBuf {
@@ -258,6 +285,7 @@ exec \"${HOSTED_PORTAL_CLIENT}\" --exact {PORTAL_CLIENT_ROLE_TEST} \
             Backend::Codex => "fake_codex.py",
             Backend::Claude => "fake_claude.py",
             Backend::Gemini => "fake_agy.py",
+            Backend::Pi => "fake_pi.py",
         });
         if backend == Backend::Gemini {
             let app_data = Self::state(home, Backend::Gemini).join("antigravity-cli");
@@ -271,6 +299,19 @@ exec \"${HOSTED_PORTAL_CLIENT}\" --exact {PORTAL_CLIENT_ROLE_TEST} \
                 .expect("write fake Gemini OAuth token");
                 fs::set_permissions(&token, fs::Permissions::from_mode(0o600))
                     .expect("protect fake Gemini OAuth token");
+            }
+        }
+        if backend == Backend::Pi {
+            // Chat hosts run with `home` as their person's, and the window,
+            // which lists and checks Pi's models itself, with the test's own.
+            seeddesk_test_seal::assert_sealed("Pi's configuration in the test's home");
+            let own = crate::agent_home_directory().expect("the sealed home");
+            for models in [home, own.as_path()].map(Self::pi_models) {
+                if !models.exists() {
+                    fs::create_dir_all(models.parent().expect("Pi's agent directory"))
+                        .expect("create Pi's agent directory");
+                    seeddesk_atomic_file::write(&models, PI_MODELS).expect("write Pi's models");
+                }
             }
         }
         let prepare_models = prepare_fixture_models()
@@ -886,6 +927,81 @@ impl HostedChats {
     }
 }
 
+/// A place in a Pi run where the double stands still until the test releases
+/// it, reading and answering commands meanwhile. It is a FIFO the double reads,
+/// so neither side waits by looking at a clock. Dropping it lets the run go on.
+pub(crate) struct PiHold {
+    boundary: String,
+    path: PathBuf,
+    /// Open once the double stands at the boundary.
+    standing: Option<fs::File>,
+}
+
+impl HostedChats {
+    /// Makes the next Pi run that comes to `boundary` stand there: `stream`,
+    /// `tool-1`, `retry-1` or `compaction` (`fake_pi.py` names them all). Armed
+    /// before the message is sent.
+    pub(crate) fn hold_pi(&self, boundary: &str) -> PiHold {
+        let holds =
+            ProviderDoubles::observations(&self.home, Backend::Pi).join("seeddesk-pi-holds");
+        fs::create_dir_all(&holds).expect("create the Pi double's holds");
+        let path = holds.join(boundary);
+        let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
+            .expect("a hold's path holds no NUL");
+        // SAFETY: the name is a valid C string for the whole call.
+        let made = unsafe { libc::mkfifo(name.as_ptr(), 0o600) };
+        assert_eq!(made, 0, "arm {boundary}: {}", io::Error::last_os_error());
+        PiHold {
+            boundary: boundary.to_owned(),
+            path,
+            standing: None,
+        }
+    }
+}
+
+impl PiHold {
+    /// Runs the window until the double stands at this boundary in the chat
+    /// `identity`.
+    pub(crate) fn wait(&mut self, window: &mut HeadlessMutator, identity: &str) {
+        let what = format!("Pi to stand at {}", self.boundary);
+        window.await_submission(identity, &what, |_| self.stands());
+    }
+
+    /// Whether the double has opened its end. Opening this one without
+    /// waiting succeeds only then.
+    fn stands(&mut self) -> bool {
+        if self.standing.is_none() {
+            self.standing = match fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&self.path)
+            {
+                Ok(fifo) => Some(fifo),
+                Err(error) if error.raw_os_error() == Some(libc::ENXIO) => None,
+                Err(error) => panic!("open the Pi double's hold: {error}"),
+            };
+        }
+        self.standing.is_some()
+    }
+
+    /// Lets the run go on. Later runs pass this boundary without standing.
+    pub(crate) fn release(self) {
+        assert!(
+            self.standing.is_some(),
+            "Pi never stood at {}",
+            self.boundary
+        );
+    }
+}
+
+impl Drop for PiHold {
+    fn drop(&mut self) {
+        // The name goes first, so no later run can come to stand here. Closing
+        // the open end is what the standing one waits for.
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
 fn children_of(pid: u32) -> Vec<u32> {
     fs::read_dir("/proc")
         .into_iter()
@@ -1016,6 +1132,7 @@ impl HeadlessMutator {
             codex,
             claude: absent.join("claude"),
             gemini: absent.join("agy"),
+            pi: absent.join("pi"),
             rediscover: false,
         };
         let hosted = HostedChats::start(temporary.path(), &home, &repository, executables);

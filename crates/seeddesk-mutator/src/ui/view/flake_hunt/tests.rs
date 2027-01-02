@@ -513,7 +513,7 @@ fn the_sidebar_status_buttons_share_their_rows_at_every_height() {
         }
         assert_eq!(
             crate::sidebar_chat_capacity(
-                crate::usage_adjusted_height(height, crate::Backend::ALL.len(), true),
+                crate::usage_adjusted_height(height, crate::Backend::ACCOUNT_BACKED.len(), true),
                 false
             ),
             crate::sidebar_chat_capacity(height, false),

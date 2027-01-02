@@ -20,6 +20,10 @@ use uuid::Uuid;
 
 const SYSTEMD_COREDUMP_PATH: &str = "/usr/lib/systemd/systemd-coredump";
 const SYSTEMD_COREDUMP_LEGACY_PATH: &str = "/lib/systemd/systemd-coredump";
+/// Since systemd 262, on a kernel that can, the kernel sends a crash to this socket, where
+/// `systemd-coredumpd.service` listens, instead of starting a program for it.
+const SYSTEMD_COREDUMPD_PATTERN: &str = "@@/run/systemd/coredumpd/kernel";
+const SYSTEMD_COREDUMPD_SERVICE: &str = "systemd-coredumpd.service";
 const SYSTEMD_ANALYZE_PATH: &str = "/usr/bin/systemd-analyze";
 const CORE_PATTERN_PATH: &str = "/proc/sys/kernel/core_pattern";
 const CORE_PIPE_LIMIT_PATH: &str = "/proc/sys/kernel/core_pipe_limit";
@@ -803,11 +807,42 @@ fn is_zero_size(value: &str) -> bool {
     valid_number && valid_suffix && number.bytes().all(|byte| byte == b'0' || byte == b'.')
 }
 
-fn validate_core_pattern(pattern: &str, repair_hint: impl FnOnce() -> String) -> Result<()> {
+/// How the kernel hands a crash to systemd-coredump.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CoredumpMode {
+    Pipe,
+    Socket,
+}
+
+impl CoredumpMode {
+    /// The unit that takes the crash over.
+    fn unit(self) -> &'static str {
+        match self {
+            Self::Pipe => "systemd-coredump.socket",
+            Self::Socket => SYSTEMD_COREDUMPD_SERVICE,
+        }
+    }
+
+    /// The sub-states in which that unit takes crashes, the usual one first.
+    fn ready_states(self) -> &'static [&'static str] {
+        match self {
+            Self::Pipe => &["listening", "running"],
+            Self::Socket => &["running"],
+        }
+    }
+}
+
+fn validate_core_pattern(
+    pattern: &str,
+    repair_hint: impl FnOnce() -> String,
+) -> Result<CoredumpMode> {
     let trimmed = pattern.trim();
+    if trimmed == SYSTEMD_COREDUMPD_PATTERN {
+        return Ok(CoredumpMode::Socket);
+    }
     let Some(rest) = trimmed.strip_prefix('|') else {
         bail!(
-            "kernel.core_pattern is {trimmed:?}, not a systemd-coredump pipe handler. Repair: {repair} and configure core_pattern for systemd-coredump. Verify: cat {CORE_PATTERN_PATH}",
+            "kernel.core_pattern is {trimmed:?}, not a systemd-coredump handler. Repair: {repair} and configure core_pattern for systemd-coredump. Verify: cat {CORE_PATTERN_PATH}",
             repair = repair_hint()
         );
     };
@@ -817,11 +852,11 @@ fn validate_core_pattern(pattern: &str, repair_hint: impl FnOnce() -> String) ->
         SYSTEMD_COREDUMP_PATH | SYSTEMD_COREDUMP_LEGACY_PATH
     ) {
         bail!(
-            "kernel.core_pattern pipes to {handler:?}, not {SYSTEMD_COREDUMP_PATH}. Repair: {repair} and configure core_pattern for systemd-coredump. Verify: cat {CORE_PATTERN_PATH}",
+            "kernel.core_pattern pipes to {handler:?}, not {SYSTEMD_COREDUMP_PATH} or {SYSTEMD_COREDUMPD_PATTERN}. Repair: {repair} and configure core_pattern for systemd-coredump. Verify: cat {CORE_PATTERN_PATH}",
             repair = repair_hint()
         );
     }
-    Ok(())
+    Ok(CoredumpMode::Pipe)
 }
 
 fn validate_core_pipe_limit(value: &str, repair_hint: impl FnOnce() -> String) -> Result<()> {
@@ -840,19 +875,21 @@ fn validate_core_pipe_limit(value: &str, repair_hint: impl FnOnce() -> String) -
     Ok(())
 }
 
-fn validate_coredump_socket(
+fn validate_coredump_unit(
+    mode: CoredumpMode,
     output: &std::process::Output,
     repair_hint: impl FnOnce() -> String,
 ) -> Result<()> {
+    let unit = mode.unit();
     if !output.status.success() {
         bail!(
-            "could not inspect systemd-coredump.socket ({}). Repair: {repair} and start systemd-coredump.socket. Verify: systemctl status systemd-coredump.socket",
+            "could not inspect {unit} ({}). Repair: {repair} and start {unit}. Verify: systemctl status {unit}",
             output.status,
             repair = repair_hint()
         );
     }
     let stdout =
-        std::str::from_utf8(&output.stdout).context("read systemd-coredump.socket state")?;
+        std::str::from_utf8(&output.stdout).with_context(|| format!("read {unit} state"))?;
     let mut load = None;
     let mut active = None;
     let mut sub = None;
@@ -868,10 +905,11 @@ fn validate_coredump_socket(
     }
     if load != Some("loaded")
         || active != Some("active")
-        || !matches!(sub, Some("listening" | "running"))
+        || sub.is_none_or(|sub| !mode.ready_states().contains(&sub))
     {
         bail!(
-            "systemd-coredump.socket is not active and listening (LoadState={}, ActiveState={}, SubState={}). Repair: {repair} and run sudo systemctl start systemd-coredump.socket. Verify: systemctl status systemd-coredump.socket",
+            "{unit} is not active and {} (LoadState={}, ActiveState={}, SubState={}). Repair: {repair} and run sudo systemctl start {unit}. Verify: systemctl status {unit}",
+            mode.ready_states()[0],
             load.unwrap_or("unknown"),
             active.unwrap_or("unknown"),
             sub.unwrap_or("unknown"),
@@ -988,12 +1026,12 @@ fn verify_coredump_contract_with(
             repair = repair_hint(true)
         ));
     }
+    let mut mode = CoredumpMode::Pipe;
     match read_file(CORE_PATTERN_PATH) {
-        Ok(pattern) => {
-            if let Err(error) = validate_core_pattern(&pattern, || repair_hint(false)) {
-                errors.push(format!("{error:#}"));
-            }
-        }
+        Ok(pattern) => match validate_core_pattern(&pattern, || repair_hint(false)) {
+            Ok(found) => mode = found,
+            Err(error) => errors.push(format!("{error:#}")),
+        },
         Err(error) => errors.push(format!(
             "cannot read {CORE_PATTERN_PATH}: {error:#}. Repair: restore /proc/sys/kernel visibility and configure systemd-coredump. Verify: cat {CORE_PATTERN_PATH}"
         )),
@@ -1008,11 +1046,11 @@ fn verify_coredump_contract_with(
             "cannot read {CORE_PIPE_LIMIT_PATH}: {error:#}. Repair: restore /proc/sys/kernel visibility and apply systemd-coredump's sysctl configuration. Verify: cat {CORE_PIPE_LIMIT_PATH}"
         )),
     }
-    let mut socket_cmd = Command::new(SYSTEMCTL_PATH);
-    socket_cmd
+    let mut unit_cmd = Command::new(SYSTEMCTL_PATH);
+    unit_cmd
         .args([
             "show",
-            "systemd-coredump.socket",
+            mode.unit(),
             "--no-pager",
             "--property=LoadState",
             "--property=ActiveState",
@@ -1020,8 +1058,8 @@ fn verify_coredump_contract_with(
         ])
         .env_clear()
         .env("LANG", "C.UTF-8");
-    match run(&mut socket_cmd, Duration::from_secs(5), 4096)
-        .and_then(|output| validate_coredump_socket(&output, || repair_hint(false)))
+    match run(&mut unit_cmd, Duration::from_secs(5), 4096)
+        .and_then(|output| validate_coredump_unit(mode, &output, || repair_hint(false)))
     {
         Ok(()) => {}
         Err(error) => errors.push(format!("{error:#}")),
@@ -1061,8 +1099,9 @@ fn verify_coredump_contract_with(
     errors
 }
 
-/// Verifies that systemd-coredump is installed, wired into `core_pattern`,
-/// listening on its socket, enabled in `coredump.conf`, and queryable through
+/// Verifies that systemd-coredump is installed, wired into `core_pattern`
+/// (as the program it pipes to or as the socket it sends to), listening for
+/// crashes there, enabled in `coredump.conf`, and queryable through
 /// `coredumpctl`, without aborting a process or leaving a core file on the host.
 pub(crate) fn verify_coredump_contract(failures: &mut Vec<String>) {
     failures.extend(verify_coredump_contract_with(
@@ -1380,6 +1419,68 @@ mod coredump_contract_tests {
                 );
                 assert!(errors.is_empty(), "{pattern:?}: {errors:?}");
             }
+        }
+    }
+
+    /// The errors of a host with `pattern` on which only `unit` is loaded, in `sub`.
+    fn errors_with_unit(pattern: &str, unit: &str, sub: &str) -> Vec<String> {
+        let state = format!("LoadState=loaded\nActiveState=active\nSubState={sub}\n");
+        let mut others = healthy_run(
+            "",
+            "[Coredump]\n#Storage=external\n",
+            output(1, "", "No coredumps found.\n"),
+        );
+        verify_coredump_contract_with(
+            || Ok(()),
+            |path| match path {
+                CORE_PATTERN_PATH => Ok(format!("{pattern}\n")),
+                CORE_PIPE_LIMIT_PATH => Ok("16\n".to_owned()),
+                other => panic!("unexpected file read: {other}"),
+            },
+            |command, timeout, maximum| {
+                if command.get_program() != SYSTEMCTL_PATH {
+                    return others(command, timeout, maximum);
+                }
+                Ok(if command.get_args().any(|argument| argument == unit) {
+                    output(0, &state, "")
+                } else {
+                    output(
+                        0,
+                        "LoadState=not-found\nActiveState=inactive\nSubState=dead\n",
+                        "",
+                    )
+                })
+            },
+            test_repair_hint,
+        )
+    }
+
+    #[test]
+    fn each_coredump_pattern_needs_its_own_unit_in_its_own_state() {
+        let pipe = "|/usr/lib/systemd/systemd-coredump %P %u %g %s %t %c %h %d %F %I";
+        let (socket, service) = ("systemd-coredump.socket", "systemd-coredumpd.service");
+        for (pattern, unit, sub) in [
+            (pipe, socket, "listening"),
+            (SYSTEMD_COREDUMPD_PATTERN, service, "running"),
+        ] {
+            let errors = errors_with_unit(pattern, unit, sub);
+            assert!(errors.is_empty(), "{pattern}: {errors:?}");
+        }
+        for (pattern, needed, unit, sub) in [
+            (pipe, socket, service, "running"),
+            (pipe, socket, socket, "dead"),
+            (SYSTEMD_COREDUMPD_PATTERN, service, socket, "listening"),
+            (SYSTEMD_COREDUMPD_PATTERN, service, service, "listening"),
+        ] {
+            let errors = errors_with_unit(pattern, unit, sub);
+            assert_eq!(errors.len(), 1, "{pattern}, {unit} {sub}: {errors:?}");
+            assert!(errors[0].starts_with(needed), "{errors:?}");
+        }
+        for foreign in [
+            "@@/run/systemd/foreign/kernel",
+            "@/run/systemd/coredumpd/kernel",
+        ] {
+            assert!(validate_core_pattern(foreign, || test_repair_hint(false)).is_err());
         }
     }
 

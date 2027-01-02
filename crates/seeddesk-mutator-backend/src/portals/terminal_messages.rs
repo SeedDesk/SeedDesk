@@ -89,6 +89,7 @@ pub(super) fn terminal_cli_of(backend: Backend) -> Result<TerminalCli> {
         Backend::Codex => TerminalCli::Codex,
         Backend::Claude => TerminalCli::ClaudeCode,
         Backend::Gemini => TerminalCli::Antigravity,
+        Backend::Pi => anyhow::bail!("opening a Pi chat in a terminal is not supported yet"),
     })
 }
 

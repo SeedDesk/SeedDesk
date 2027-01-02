@@ -591,6 +591,19 @@ echo gated >target/retained-kind  # atomic-write: exempt the test reads it after
                            ACCEPT_KNOWN_ADVISORIES="1")
         self.assertEqual(json.loads(result.stdout.splitlines()[-1]), [])
 
+    def test_restarting_a_desktop_from_outside_it_is_chosen_for_one_launch_only(self) -> None:
+        self.write("scripts/run.sh", '#!/bin/sh\npython3 scripts/record.py run.sh "$@" '
+                   '$(env | grep -o "^RESTART_DESKTOP" || true)\n', executable=True)
+        for goal, arguments in (("run", []), ("run-fast", ["--fast"])):
+            for chosen, expected in (("RESTART_DESKTOP=1",), ["--restart-desktop"]), ((), []):
+                with self.subTest(goal=goal, chosen=chosen):
+                    self.make(goal, *chosen, clean=True, expect_ok=True)
+                    self.assertEqual(self.records(), [["record.py", "run.sh", *arguments, *expected]])
+            with self.subTest(goal=goal, value="yes"):
+                result = self.make(goal, "RESTART_DESKTOP=yes", clean=True, expect_ok=False)
+                self.assertIn("RESTART_DESKTOP takes only the value 1.", result.stderr)
+                self.assertEqual(self.records(), [])
+
     def test_focused_refuses_an_empty_command_or_an_incomplete_broker(self) -> None:
         for arguments, environment in ((("CMD=",), self.chat()),
                                        (("CMD= \t ",), {}),

@@ -18,6 +18,7 @@ program (CLI) and sign in with the matching command.
 - [Codex CLI](https://learn.chatgpt.com/docs/codex/cli) — `codex login` (uses a ChatGPT subscription with Codex access; API keys aren't accepted).
 - [Claude Code](https://code.claude.com/docs/en/setup#install-claude-code) — `claude auth login`.
 - [Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli) for Google's Gemini models — `agy acp --login`.
+- [Pi](https://pi.dev) — for your own model server, or any service you have an API key for; chats are sent there. Install version 1.1 or newer with `npm install -g @earendil-works/pi-coding-agent`, then list its address, key and models in `~/.pi/agent/models.json`.
 
 Agents save their work under your [Git](../README.md#a-few-words-you-will-meet)
 name and email address. If Git doesn't know them yet, the provider page

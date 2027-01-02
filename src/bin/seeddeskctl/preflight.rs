@@ -354,7 +354,7 @@ pub(crate) fn preflight(mode: PreflightMode, _project_root: Option<&Path>) -> Re
                     failures.push(format!("{error:#}"));
                 }
                 if mode.restarts() {
-                    if let Err(error) = crate::launch::account::verify_calling_login() {
+                    if let Err(error) = crate::launch::account::verify_restart_login() {
                         failures.push(format!("{error:#}"));
                     }
                 } else {

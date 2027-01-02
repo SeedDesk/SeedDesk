@@ -171,6 +171,7 @@ fn transient_provider_errors_retry_for_all_providers_without_false_positives() {
         "NOT_FOUND (code 404): Requested entity was not found.",
         "stream disconnected before completion: An error occurred while processing your request. (status failed)",
         "502 Bad Gateway",
+        "terminated: other side closed (UND_ERR_SOCKET)",
     ] {
         assert_eq!(
             chat.provider_wait_window(None, transient),

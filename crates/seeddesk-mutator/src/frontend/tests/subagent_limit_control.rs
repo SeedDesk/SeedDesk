@@ -65,6 +65,7 @@ fn menu_under(chats: &[ChatEntry]) -> ChatSettingsMenu {
     ChatSettingsMenu {
         chats: vec![chats[0].identity().to_owned()],
         scroll: 0,
+        pi_model_list: None,
         at: (area.x, area.y + area.height),
         subagent_choices: crate::subagent_limit_applies(chats[0].chat.agent),
         models: None,

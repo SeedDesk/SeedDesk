@@ -160,6 +160,9 @@ pub(crate) struct MutatorView<'a> {
     /// chosen for.
     pub(crate) new_app: Option<&'a NewAppForm>,
     pub(crate) new_app_location_hover: Option<usize>,
+    /// The model field in the picker's Pi tile, while that tile carries one.
+    pub(crate) picker_pi_model: Option<crate::PickerPiModelView>,
+    pub(crate) pi_model_list_hovered: Option<usize>,
     pub(crate) review_pr: Option<ReviewPrView<'a>>,
     pub(crate) quarantine_card: Option<(QuarantineCardLayout, QuarantineCardHover)>,
     pub(crate) template_dialog: Option<TemplateDialogView<'a>>,
@@ -438,6 +441,8 @@ pub(crate) struct HoverMarks {
     pub(crate) usage_menu_item: Option<UsageMenuItem>,
     pub(crate) account_menu_item: Option<AccountMenuItem>,
     pub(crate) new_app_location_item: Option<usize>,
+    pub(crate) pi_model_list_item: Option<usize>,
+    pub(crate) picker_pi_model_field_hovered: bool,
     pub(crate) chat_settings_menu_item: Option<ChatSettingsItem>,
     pub(crate) usage_row: Option<usize>,
     pub(crate) worktree_path: bool,

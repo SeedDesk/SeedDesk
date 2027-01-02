@@ -476,6 +476,7 @@ fn transcript_reopen_returns_an_idle_mixed_chat_to_its_next_handover() {
     let executables = AgentExecutables {
         codex: executable.clone(),
         claude: executable.clone(),
+        pi: executable.clone(),
         gemini: executable,
         rediscover: false,
     };

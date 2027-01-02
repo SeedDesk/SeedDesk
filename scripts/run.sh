@@ -20,11 +20,16 @@ ACCEPTING_KNOWN_ADVISORIES=no
 # the choice to build with a crate only an audit set that could not be read
 # might vouch for, handed on exactly as the advisory choice is.
 ACCEPTING_UNREADABLE_AUDITS=no
+# RESTART_DESKTOP=1 arrives as --restart-desktop: the choice to restart a
+# SeedDesk desktop this terminal is not part of. The controller decides whether
+# it is needed.
+RESTART_DESKTOP_ARGUMENT=
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --fast) GATE=fast ;;
         --accept-known-advisories) ACCEPTING_KNOWN_ADVISORIES=yes ;;
         --accept-unreadable-audits) ACCEPTING_UNREADABLE_AUDITS=yes ;;
+        --restart-desktop) RESTART_DESKTOP_ARGUMENT=--restart-desktop ;;
         *)
             echo "Unknown run.sh argument: $1. The supported entry points are make run and make run-fast." >&2
             exit 1
@@ -334,17 +339,24 @@ fi
 # inherited XDG variables. The original parallel-desktop launch is unchanged.
 LAUNCH_HEAD=$(as_user git rev-parse --verify 'HEAD^{commit}')
 COMMIT_SUBJECT=$(as_user git show -s --format=%s "$LAUNCH_HEAD" 2>/dev/null || true)
-LAUNCH_CONTEXT=$("$LAUNCH_CONTROLLER" launch-context --project-root "$ROOT")
+LAUNCH_CONTEXT=$("$LAUNCH_CONTROLLER" launch-context --project-root "$ROOT" $RESTART_DESKTOP_ARGUMENT)
 ACCOUNT_RESTART=no
+RESTART_CONSEQUENCE=
 RUNTIME_RETENTION_ARGUMENT=
 case "$LAUNCH_CONTEXT" in
     console) ;;
-    account-restart)
+    account-restart | account-restart-from-outside)
         ACCOUNT_RESTART=yes
         PREFLIGHT_MODE=run-restart
         [ "$GATE" != fast ] || PREFLIGHT_MODE=run-fast-restart
         RUNTIME_RETENTION_ARGUMENT=--require-retention
-        echo "This command will restart the registered account broker inside its login and preserve its lock state."
+        if [ "$LAUNCH_CONTEXT" = account-restart ]; then
+            RESTART_CONSEQUENCE="this terminal will close"
+            echo "This command will restart the registered account broker inside its login and preserve its lock state."
+        else
+            RESTART_CONSEQUENCE="the programs open there will close, this terminal stays open"
+            echo "RESTART_DESKTOP=1: this command will restart the SeedDesk desktop on this computer's screen, which closes the programs open there. It preserves the lock state, and this terminal stays open."
+        fi
         ;;
     *) echo "The controller returned an unknown launch route; nothing was replaced." >&2; exit 1 ;;
 esac
@@ -489,7 +501,7 @@ settle_launch_restart() {
 # Explicitly unlock the inherited open-file description before handing over:
 # closing this shell's copy alone leaves locks held by forked descendants.
 if [ "$ACCOUNT_RESTART" = yes ]; then
-    echo "Preparation passed. Restarting the registered account broker; this terminal will close, and the account worker will finish the replacement or restore the previous runtime."
+    echo "Preparation passed. Restarting the registered account broker; $RESTART_CONSEQUENCE, and the account worker will finish the replacement or restore the previous runtime."
     python3 "$LOCK_CONTEXT" release-flock --fd 9
     exec 9>&-
     LAUNCH_HANDED_OVER=1

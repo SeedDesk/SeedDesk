@@ -700,7 +700,7 @@ impl QuarantineGateway {
         if self.accepted_sign_ins.is_empty() {
             let message = match self.backend {
                 Backend::Codex => CODEX_NO_SIGN_IN_MESSAGE,
-                Backend::Claude | Backend::Gemini => CLAUDE_NO_SIGN_IN_MESSAGE,
+                Backend::Claude | Backend::Gemini | Backend::Pi => CLAUDE_NO_SIGN_IN_MESSAGE,
             };
             let _ = write_error_response(&mut client, 400, "Bad Request", self.backend, message);
             return;
@@ -1553,10 +1553,11 @@ fn extract_client_version_query(query: Option<&str>) -> String {
 }
 
 fn is_allowed_forwarded_header(backend: Backend, lower: &str) -> bool {
-    if matches!(lower, "accept" | "user-agent") {
+    if backend != Backend::Pi && matches!(lower, "accept" | "user-agent") {
         return true;
     }
     match backend {
+        Backend::Pi => false,
         Backend::Claude => {
             lower == "x-app"
                 || lower.starts_with("anthropic-")
@@ -1952,6 +1953,11 @@ fn validate_tool_entry(
     };
     let tool_type = entries.iter().find(|(k, _)| k == "type").map(|(_, v)| v);
     match backend {
+        // No Quarantine review runs on Pi, so none of its tools is known here.
+        Backend::Pi => Err(BodyRefusal {
+            part: part.to_owned(),
+            message: format!("`{part}`: not permitted (refused by SeedDesk's Quarantine)"),
+        }),
         Backend::Claude => match tool_type {
             None => Ok(()),
             Some(StrictJson::String(kind)) if kind == "custom" => Ok(()),
@@ -2692,7 +2698,7 @@ fn write_error_response(
                 "message": message,
             }
         }),
-        Backend::Codex | Backend::Gemini => json!({
+        Backend::Codex | Backend::Gemini | Backend::Pi => json!({
             "error": {
                 "message": message,
                 "type": "invalid_request_error",

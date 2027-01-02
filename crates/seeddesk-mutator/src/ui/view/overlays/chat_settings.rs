@@ -15,6 +15,8 @@ pub(crate) struct ChatSettingsMenu {
     /// is free to move while it stands, and sorted.
     pub(crate) chats: Vec<String>,
     pub(crate) scroll: i32,
+    /// The open Pi model dropdown under the field, when it is standing.
+    pub(crate) pi_model_list: Option<PiModelListState>,
     /// Where the card hangs from: the bottom left corner of the control.
     pub(crate) at: (i32, i32),
     /// Whether any of its chats' providers takes a subagent limit, so the
@@ -57,6 +59,10 @@ pub(crate) struct ChatSettingsShown {
     /// The extra files and folders of the one chat the card stands for, or
     /// `None` while it stands for several, whose lists are each their own.
     pub(crate) paths: Option<crate::ChatPathAccess>,
+    /// The model of the one Pi chat this card stands for, and its choices,
+    /// which the window fills in from what it has read. `None` for every other
+    /// chat, and only for those, so the section stands from the start.
+    pub(crate) pi_model: Option<PiModelShown>,
 }
 
 impl ChatSettingsShown {
@@ -139,6 +145,7 @@ impl ChatSettingsShown {
                 [entry] => Some(entry.chat.path_access.clone()),
                 _ => None,
             },
+            pi_model: None,
         }
     }
 
@@ -200,6 +207,14 @@ pub(crate) enum ChatSettingsItem {
     AddPath,
     PathAccess(usize),
     RemovePath(usize),
+    /// The Pi model field at the head of the card, toggling its option list.
+    PiModelToggle,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PiModelLayout {
+    pub(crate) section: Area,
+    pub(crate) field: Area,
 }
 
 pub(crate) struct ChatSettingsLayout {
@@ -226,6 +241,7 @@ pub(crate) struct ChatSettingsLayout {
     pub(crate) paths: Area,
     pub(crate) path_rows: Vec<PathRowLayout>,
     pub(crate) add_path: Area,
+    pub(crate) pi_model: Option<PiModelLayout>,
     dividers: Vec<Area>,
 }
 
@@ -253,6 +269,14 @@ fn inheritance_height(theme: &MutatorTheme) -> i32 {
 pub(crate) const KEEP_GOING_GOAL_LINES: usize = 3;
 /// Options of one picker row stand this many to a line; a longer row wraps.
 const TOGGLE_COLUMNS: usize = 3;
+
+fn pi_model_section_height(theme: &MutatorTheme, shown: &ChatSettingsShown) -> i32 {
+    if shown.pi_model.is_none() {
+        return 0;
+    }
+    let row_height = theme.metric(theme.spacing().overlays.coordinator_toggle_height);
+    grid_top(theme) + row_height + CARD_PADDING
+}
 
 fn coordinator_section_height(theme: &MutatorTheme, models: Option<&PickerGrid>) -> i32 {
     let Some(models) = models else {
@@ -312,6 +336,7 @@ pub(crate) fn chat_settings_menu_layout(
     let model_heading_height = theme.metric(spacing.coordinator_heading_height);
     let toggle_height = theme.metric(spacing.coordinator_toggle_height);
     let top_of_grid = grid_top(&theme);
+    let pi_model_height = pi_model_section_height(&theme, &menu.shown);
     let width = i32::try_from(width).unwrap_or(i32::MAX);
     let height = i32::try_from(height).unwrap_or(i32::MAX);
     let room = width - CHAT_MENU_MARGIN * 2;
@@ -331,12 +356,17 @@ pub(crate) fn chat_settings_menu_layout(
     let (card_width, natural_height) = if side_by_side {
         (
             CARD_PADDING * 2 + inner + column_gap + coordinator_inner,
-            (subagents_height + keep_going_height + paths_height).max(coordinator_height),
+            (pi_model_height + subagents_height + keep_going_height + paths_height)
+                .max(coordinator_height),
         )
     } else {
         (
             CARD_PADDING * 2 + inner,
-            subagents_height + keep_going_height + paths_height + coordinator_height,
+            pi_model_height
+                + subagents_height
+                + keep_going_height
+                + paths_height
+                + coordinator_height,
         )
     };
     let card_height = natural_height.min((height - CHAT_MENU_MARGIN * 2).max(1));
@@ -363,9 +393,25 @@ pub(crate) fn chat_settings_menu_layout(
         offset: i64::from(offset),
     };
     let left = card.x + CARD_PADDING;
+    let pi_model = menu.shown.pi_model.as_ref().map(|_| {
+        let section = Area {
+            x: left,
+            y: card.y - offset,
+            width: inner,
+            height: pi_model_height,
+        };
+        let field_height = theme.metric(spacing.coordinator_toggle_height);
+        let field = Area {
+            x: section.x,
+            y: section.y + top_of_grid,
+            width: section.width,
+            height: field_height,
+        };
+        PiModelLayout { section, field }
+    });
     let subagents = Area {
         x: left,
-        y: card.y - offset,
+        y: card.y - offset + pi_model_height,
         width: inner,
         height: subagents_height,
     };
@@ -413,6 +459,12 @@ pub(crate) fn chat_settings_menu_layout(
             }],
         )
     };
+    if pi_model.is_some() {
+        dividers.push(Area {
+            height: 1,
+            ..subagents
+        });
+    }
     dividers.push(Area {
         height: 1,
         ..keep_going
@@ -538,6 +590,7 @@ pub(crate) fn chat_settings_menu_layout(
         paths,
         path_rows,
         add_path,
+        pi_model,
         dividers,
     }
 }
@@ -553,9 +606,15 @@ pub(crate) fn chat_settings_menu_target(
         return None;
     }
     let items: Vec<_> = layout
-        .subagent_chips
+        .pi_model
         .iter()
-        .map(|&(index, area)| (ChatSettingsItem::SubagentLimit(index), area))
+        .flat_map(|section| std::iter::once((ChatSettingsItem::PiModelToggle, section.field)))
+        .chain(
+            layout
+                .subagent_chips
+                .iter()
+                .map(|&(index, area)| (ChatSettingsItem::SubagentLimit(index), area)),
+        )
         .chain([
             (ChatSettingsItem::KeepGoingSwitch, layout.keep_going_switch),
             (ChatSettingsItem::CoordinatorSwitch, layout.switch),
@@ -691,12 +750,14 @@ pub(in crate::ui::view) fn render_chat_settings_menu(
     font: &Font,
     menu: &ChatSettingsMenu,
     hovered: Option<ChatSettingsItem>,
+    pi_list_hovered: Option<usize>,
 ) {
     let theme = mutator_theme();
     let divider_color = theme.color(theme.palette().overlays.chat_settings_divider);
     let layout = chat_settings_menu_layout(menu, width, height);
     skins::on(canvas).popup(layout.card, &looks::menu());
     canvas.clipped(layout.viewport, |canvas| {
+        render_pi_model_section(canvas, font, &theme, &layout, menu, hovered);
         render_subagent_section(
             canvas,
             font,
@@ -724,6 +785,94 @@ pub(in crate::ui::view) fn render_chat_settings_menu(
         render_coordinator_section(canvas, font, &theme, &layout, menu, hovered);
     });
     draw_scrollbar(canvas, layout.scrollbar);
+    if let (Some(state), Some(shown), Some(section)) = (
+        menu.pi_model_list,
+        menu.shown.pi_model.as_ref(),
+        layout.pi_model.as_ref(),
+    ) {
+        render_pi_model_list(
+            canvas,
+            font,
+            section.field,
+            shown,
+            state,
+            pi_list_hovered,
+            width,
+            height,
+        );
+    }
+}
+
+fn render_pi_model_section(
+    canvas: &mut Canvas<'_>,
+    font: &Font,
+    theme: &MutatorTheme,
+    layout: &ChatSettingsLayout,
+    menu: &ChatSettingsMenu,
+    hovered: Option<ChatSettingsItem>,
+) {
+    let (Some(section), Some(shown)) = (&layout.pi_model, &menu.shown.pi_model) else {
+        return;
+    };
+    let palette = &theme.palette().overlays;
+    let typography = &theme.typography().overlays;
+    let spacing = &theme.spacing().overlays;
+    let title_baseline = theme.metric(spacing.chat_settings_title_baseline);
+    let detail_line = theme.metric(spacing.chat_settings_detail_line);
+    let title_color = theme.color(palette.chat_settings_title);
+    let detail_color = theme.color(palette.chat_settings_detail);
+    let label_size = theme.text(typography.coordinator_toggle_model);
+    draw_fitted_text(
+        canvas,
+        font,
+        section.section.x,
+        section.section.y + title_baseline,
+        panel_text("settings.pi_model"),
+        section.section.width,
+        theme.text(typography.chat_settings_title),
+        title_color,
+    );
+    draw_detail(
+        canvas,
+        font,
+        theme,
+        shown.explanation(),
+        section.section.x,
+        section.section.y + title_baseline + detail_line + seeddesk_ui::appearance::metric(4),
+        section.section.width,
+        detail_color,
+    );
+    let field = section.field;
+    let field_hovered = hovered == Some(ChatSettingsItem::PiModelToggle);
+    skins::on(canvas).field(
+        field,
+        &looks::settings::field(),
+        State::REST
+            .hovered(field_hovered)
+            .focused(menu.pi_model_list.is_some()),
+    );
+    let baseline = field.y + field.height / 2 + (label_size * 0.36).round() as i32;
+    let chevron = seeddesk_ui::appearance::metric(8);
+    let chevron_left = field.x + field.width - 12 - chevron;
+    draw_fitted_text(
+        canvas,
+        font,
+        field.x + 12,
+        baseline,
+        &shown.field_text(),
+        (chevron_left - field.x - 12 - CHIP_GAP).max(1),
+        label_size,
+        theme.color(palette.chat_settings_title),
+    );
+    draw_chevron(
+        canvas,
+        chevron_left,
+        field.y + field.height / 2,
+        true,
+        detail_color,
+        field.y,
+        field.y + field.height,
+    );
 }
 
 fn render_keep_going_section(
@@ -1101,6 +1250,7 @@ mod tests {
         ChatSettingsMenu {
             chats: vec!["0".repeat(32)],
             scroll: 0,
+            pi_model_list: None,
             at,
             subagent_choices: true,
             shown: ChatSettingsShown {
@@ -1115,6 +1265,7 @@ mod tests {
                 keep_going: 0,
                 keep_going_goal: None,
                 paths: Some(crate::ChatPathAccess::default()),
+                pi_model: None,
             },
             models,
             pressed: None,
@@ -1288,6 +1439,65 @@ mod tests {
             assert!(
                 text_width(&font, model, toggle_model_size) <= room as f32,
                 "{model:?} is wider than its toggle"
+            );
+        }
+    }
+
+    #[test]
+    fn every_pi_model_wording_fits_the_card_and_moves_nothing_under_it() {
+        use seeddesk_locale::{presentation, Language, Preferences};
+        let font = crate::tests_prelude::test_font();
+        let theme = mutator_theme();
+        let detail_size = theme.text(theme.typography().overlays.chat_settings_detail);
+        let listed = crate::ChatHostPiModelWire {
+            provider: "local".to_owned(),
+            id: "one".to_owned(),
+            name: "One".to_owned(),
+        };
+        let gone = crate::ChatHostPiModelWire {
+            id: "gone".to_owned(),
+            ..listed.clone()
+        };
+        let standings = [
+            (PiModelStanding::BeforeStart(PiModelReading::Reading), None),
+            (PiModelStanding::BeforeStart(PiModelReading::Listed), None),
+            (
+                PiModelStanding::BeforeStart(PiModelReading::Listed),
+                Some(gone),
+            ),
+            (
+                PiModelStanding::BeforeStart(PiModelReading::NoneOffered),
+                None,
+            ),
+            (PiModelStanding::BeforeStart(PiModelReading::Failed), None),
+            (PiModelStanding::Running, None),
+            (PiModelStanding::NotRunning, None),
+        ];
+        for language in [Language::English, Language::German] {
+            presentation::with_preferences(
+                &Preferences {
+                    language,
+                    ..Preferences::default()
+                },
+                || {
+                    let mut switches = BTreeSet::new();
+                    for (standing, model) in &standings {
+                        let mut menu = menu((1000, 112), None);
+                        let shown = PiModelShown {
+                            standing: *standing,
+                            model: model.clone(),
+                            models: vec![listed.clone()],
+                        };
+                        let explanation = shown.explanation();
+                        menu.shown.pi_model = Some(shown);
+                        let layout = chat_settings_menu_layout(&menu, 1400, 900);
+                        let section = layout.pi_model.unwrap().section;
+                        let lines = wrap_text(&font, explanation, section.width, detail_size);
+                        assert!(lines.len() <= 2, "{explanation:?} wraps to {lines:?}");
+                        switches.insert((layout.keep_going_switch.x, layout.keep_going_switch.y));
+                    }
+                    assert_eq!(switches.len(), 1, "a switch moved with the model's state");
+                },
             );
         }
     }

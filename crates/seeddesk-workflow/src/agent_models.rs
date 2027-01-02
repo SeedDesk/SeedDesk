@@ -80,6 +80,7 @@ impl SecurityOffering {
             RepairBackend::Codex => Some(Self::DaybreakBlue),
             RepairBackend::Claude => Some(Self::Mythos),
             RepairBackend::Gemini => None,
+            RepairBackend::Pi => None,
         }
     }
 }

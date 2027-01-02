@@ -1577,6 +1577,7 @@ impl GuardianHostRegistry {
                 codex: crate::agents::configured_provider_path(Backend::Codex)?,
                 claude: crate::agents::configured_provider_path(Backend::Claude)?,
                 gemini: crate::agents::configured_provider_path(Backend::Gemini)?,
+                pi: crate::agents::configured_provider_path(Backend::Pi)?,
                 rediscover: true,
             },
             hosts: BTreeMap::new(),
@@ -1900,6 +1901,7 @@ impl GuardianHostRegistry {
             codex: self.executables.codex.clone(),
             claude: self.executables.claude.clone(),
             gemini: self.executables.gemini.clone(),
+            pi: self.executables.pi.clone(),
             rediscover_provider_paths: self.executables.rediscover,
         };
         let mut encoded = serde_json::to_vec(&bootstrap).context("encode chat-host bootstrap")?;

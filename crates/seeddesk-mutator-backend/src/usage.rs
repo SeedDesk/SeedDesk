@@ -931,7 +931,7 @@ impl FailedReadings {
     fn retry_changed_sign_ins(
         &mut self,
         now: Instant,
-        due: &mut [Option<Instant>; Backend::ALL.len()],
+        due: &mut [Option<Instant>; Backend::ACCOUNT_BACKED.len()],
         account_due: &mut BTreeMap<(crate::AccountProvider, String), Instant>,
         discover: impl Fn(crate::AccountProvider) -> Result<crate::AccountsStore>,
     ) {
@@ -947,7 +947,7 @@ impl FailedReadings {
             *failed_with = current;
             let next = now + USAGE_SIGN_IN_SETTLE;
             if id == crate::DEFAULT_ACCOUNT {
-                for (backend, slot) in Backend::ALL.into_iter().zip(due.iter_mut()) {
+                for (backend, slot) in Backend::ACCOUNT_BACKED.into_iter().zip(due.iter_mut()) {
                     // An empty slot belongs to a provider nobody polls.
                     if backend == provider.backend() && slot.is_some() {
                         *slot = Some(next);
@@ -982,7 +982,7 @@ pub fn spawn_usage_poller(
                 }
             }
             let mut wakes = UsageWakes::new(seeddesk_wait::Paths::new(watched_paths).ok());
-            let mut due = [Some(seeddesk_core::clock::behaviour()); Backend::ALL.len()];
+            let mut due = [Some(seeddesk_core::clock::behaviour()); Backend::ACCOUNT_BACKED.len()];
             let mut compatibility = crate::agents::Compatibility::default();
             let mut account_due = BTreeMap::<(crate::AccountProvider, String), Instant>::new();
             let mut failed = FailedReadings::default();
@@ -1005,7 +1005,7 @@ pub fn spawn_usage_poller(
                         crate::AccountsStore::discover,
                     );
                 }
-                for (index, backend) in Backend::ALL.into_iter().enumerate() {
+                for (index, backend) in Backend::ACCOUNT_BACKED.into_iter().enumerate() {
                     let usage_provider = backend.usage_provider();
                     if due[index].is_none_or(|at| now < at) {
                         continue;
@@ -1027,6 +1027,8 @@ pub fn spawn_usage_poller(
                             &settings,
                             backend,
                             |executable| match backend {
+                                // Never polled: it has no account.
+                                Backend::Pi => Ok(None),
                                 Backend::Codex => (|| {
                                     let accounts = crate::AccountsStore::discover(
                                         crate::AccountProvider::Codex,
@@ -2325,7 +2327,7 @@ impl UsageRow {
 }
 
 pub fn usage_rows(reading: &UsageReading, now_unix_ms: u64) -> Vec<UsageRow> {
-    Backend::ALL
+    Backend::ACCOUNT_BACKED
         .into_iter()
         .map(|backend| usage_row(backend, reading, now_unix_ms))
         .collect()
@@ -2908,20 +2910,20 @@ mod tests {
             let mut wakes = UsageWakes::new(Some(
                 seeddesk_wait::Paths::new(accounts.observed_paths()).unwrap(),
             ));
-            let index = Backend::ALL
+            let index = Backend::ACCOUNT_BACKED
                 .into_iter()
                 .position(|backend| backend == provider.backend())
                 .unwrap();
             let failed_at = seeddesk_core::clock::behaviour();
             let backoff = failed_at + USAGE_FAILURE_INTERVAL;
-            let mut due = [Some(backoff); Backend::ALL.len()];
+            let mut due = [Some(backoff); Backend::ACCOUNT_BACKED.len()];
             let key = (provider, added.to_owned());
             let mut account_due = BTreeMap::from([(key.clone(), backoff)]);
             let mut failed = FailedReadings::default();
             failed.settle(&accounts, crate::DEFAULT_ACCOUNT, false);
             failed.settle(&accounts, added, false);
             let look = |now,
-                        due: &mut [Option<Instant>; Backend::ALL.len()],
+                        due: &mut [Option<Instant>; Backend::ACCOUNT_BACKED.len()],
                         account_due: &mut BTreeMap<_, _>,
                         failed: &mut FailedReadings| {
                 failed.retry_changed_sign_ins(now, due, account_due, |_| Ok(accounts.clone()));
@@ -2933,7 +2935,7 @@ mod tests {
             wakes.wait(None);
             assert!(wakes.files_changed());
             look(failed_at, &mut due, &mut account_due, &mut failed);
-            assert_eq!(due, [Some(backoff); Backend::ALL.len()]);
+            assert_eq!(due, [Some(backoff); Backend::ACCOUNT_BACKED.len()]);
             assert_eq!(account_due[&key], backoff);
 
             clock.advance(Duration::from_secs(30));
@@ -2983,6 +2985,7 @@ mod tests {
             codex: temporary.path().join("missing-startup-codex"),
             claude: temporary.path().join("missing-startup-claude"),
             gemini: temporary.path().join("missing-startup-agy"),
+            pi: temporary.path().join("missing-startup-pi"),
             rediscover: false,
         };
         // The CLI login's reading needs no configured account list.
@@ -3949,6 +3952,27 @@ mod tests {
                 item: progress_item(Some(AgentModel::ClaudeOpus), "msg_A#1"),
                 text: "Picking the work up again.".to_owned(),
                 at_unix_ms: Some(wait.observed_unix_ms + 2),
+            })
+            .unwrap();
+        drop(recorder);
+        let loaded = open_chat_log(&store.log_path(identity)).unwrap().unwrap();
+        assert_eq!(loaded.usage_limit, None);
+        assert_eq!(retained_usage_limit_wait(&loaded.messages), None);
+
+        // A streamed progress line clears a fresh wait just as a full notice does.
+        let mut recorder = store.open_recorder(identity).unwrap();
+        recorder
+            .record(&TranscriptRecord::Notice {
+                item: usage_limit_notice_item(wait),
+                text: "Error: You've hit your session limit".to_owned(),
+                at_unix_ms: Some(wait.observed_unix_ms + 3),
+            })
+            .unwrap();
+        recorder
+            .record(&TranscriptRecord::NoticeDelta {
+                item: progress_item(Some(AgentModel::ClaudeOpus), "msg_A#2"),
+                text: "Picking the work up again.".to_owned(),
+                at_unix_ms: Some(wait.observed_unix_ms + 4),
             })
             .unwrap();
         drop(recorder);
@@ -5453,6 +5477,31 @@ mod tests {
     }
 
     #[test]
+    fn the_published_file_names_only_the_providers_with_accounts() {
+        let (_temporary, repository) = test_repository();
+        let store = UsageStore::open(&repository).unwrap();
+        let mut snapshot = UsageSnapshot::default();
+        for backend in Backend::ALL {
+            snapshot
+                .provider_mut(backend.usage_provider())
+                .record_reading(Vec::new(), 1_000);
+        }
+        store.publish(&snapshot).unwrap();
+        // A merge manager or window started before Pi existed reads this same
+        // file and refuses one with a provider it does not know.
+        let read = r#"{"read_unix_ms":1000,"windows":[],"failure":null}"#;
+        assert_eq!(
+            fs::read_to_string(store.snapshot_path()).unwrap(),
+            format!(
+                "{{\"schema\":{USAGE_SNAPSHOT_SCHEMA},\"codex\":{read},\"claude\":{read},\"gemini\":{read}}}\n"
+            )
+        );
+        let reopened = store.read().unwrap().unwrap();
+        assert_eq!(reopened.gemini, snapshot.gemini);
+        assert_eq!(reopened.pi, Default::default());
+    }
+
+    #[test]
     fn cached_usage_advances_each_reset_without_changing_the_saved_reading() {
         let (_temporary, repository) = test_repository();
         let store = UsageStore::open(&repository).unwrap();
@@ -5467,6 +5516,7 @@ mod tests {
             let labels: &[&str] = match provider {
                 UsageProvider::Codex => &["weekly"],
                 UsageProvider::Claude | UsageProvider::Gemini => &["weekly", "session"],
+                UsageProvider::Pi => &[],
             };
             snapshot.provider_mut(provider).record_reading(
                 labels
@@ -5569,13 +5619,13 @@ mod tests {
     #[test]
     fn nothing_published_and_something_untrustworthy_are_told_apart() {
         let pending = usage_rows(&UsageReading::Pending, 0);
-        assert_eq!(pending.len(), Backend::ALL.len());
+        assert_eq!(pending.len(), Backend::ACCOUNT_BACKED.len());
         assert!(pending
             .iter()
             .all(|row| !row.failed && row.detail == "reading"));
 
         let unreadable = usage_rows(&UsageReading::Unreadable("torn file".to_owned()), 0);
-        assert_eq!(unreadable.len(), Backend::ALL.len());
+        assert_eq!(unreadable.len(), Backend::ACCOUNT_BACKED.len());
         assert!(unreadable
             .iter()
             .all(|row| row.failed && row.detail == "torn file"));

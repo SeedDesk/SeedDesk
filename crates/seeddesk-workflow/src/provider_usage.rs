@@ -21,6 +21,7 @@ pub enum UsageProvider {
     Codex,
     Claude,
     Gemini,
+    Pi,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -245,6 +246,11 @@ pub struct UsageSnapshot {
     pub codex: ProviderUsage,
     pub claude: ProviderUsage,
     pub gemini: ProviderUsage,
+    /// Always the empty reading, and never written: Pi has no account whose
+    /// usage could be read, and a running program that knows no Pi refuses a
+    /// snapshot naming a provider it does not know.
+    #[serde(skip)]
+    pub pi: ProviderUsage,
 }
 
 impl From<UsageSnapshotWire> for UsageSnapshot {
@@ -254,6 +260,7 @@ impl From<UsageSnapshotWire> for UsageSnapshot {
             codex: wire.codex,
             claude: wire.claude,
             gemini: wire.gemini,
+            pi: ProviderUsage::default(),
         }
     }
 }
@@ -265,6 +272,7 @@ impl Default for UsageSnapshot {
             codex: ProviderUsage::default(),
             claude: ProviderUsage::default(),
             gemini: ProviderUsage::default(),
+            pi: ProviderUsage::default(),
         }
     }
 }
@@ -275,6 +283,7 @@ impl UsageSnapshot {
             UsageProvider::Codex => &self.codex,
             UsageProvider::Claude => &self.claude,
             UsageProvider::Gemini => &self.gemini,
+            UsageProvider::Pi => &self.pi,
         }
     }
 
@@ -283,6 +292,7 @@ impl UsageSnapshot {
             UsageProvider::Codex => &mut self.codex,
             UsageProvider::Claude => &mut self.claude,
             UsageProvider::Gemini => &mut self.gemini,
+            UsageProvider::Pi => &mut self.pi,
         }
     }
 
@@ -290,10 +300,16 @@ impl UsageSnapshot {
     /// model. Retired-provider models and legacy records name no active provider, so their capacity
     /// is unknown.
     pub fn capacity(&self, model: RepairModel, now_unix_ms: u64) -> ProviderCapacity {
+        // Pi chats run on the person's own endpoint and are never repair
+        // targets, so they have no repair capacity to wait for.
+        if model.backend() == Some(RepairBackend::Pi) {
+            return ProviderCapacity::Unavailable;
+        }
         let provider = match model.backend() {
             Some(RepairBackend::Codex) => UsageProvider::Codex,
             Some(RepairBackend::Claude) => UsageProvider::Claude,
             Some(RepairBackend::Gemini) => UsageProvider::Gemini,
+            Some(RepairBackend::Pi) => UsageProvider::Pi,
             None => return ProviderCapacity::Unknown,
         };
         self.provider(provider).capacity(model, now_unix_ms)

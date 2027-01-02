@@ -1,4 +1,5 @@
 use super::chat_catalog::unlisted_chat;
+use super::pi_models::PiModelPlace;
 use super::*;
 use crate::provider_button_area;
 use crate::settings_panel_target;
@@ -3612,6 +3613,64 @@ impl Mutator {
                 };
                 (label, "checkbox", area.unwrap_or_else(fallback))
             }
+            ClickTarget::PiModelToggle => {
+                let area = self
+                    .active_chat_settings_menu()
+                    .and_then(|menu| {
+                        crate::chat_settings_menu_layout(&menu, self.width, self.height)
+                            .pi_model
+                            .map(|layout| layout.field)
+                    })
+                    .unwrap_or_else(fallback);
+                (
+                    self.pi_model_field_label(PiModelPlace::ChatSettings),
+                    "combobox",
+                    area,
+                )
+            }
+            ClickTarget::PiModelChoice(index) => {
+                let area = self
+                    .chat_settings_pi_model_list_layout()
+                    .and_then(|layout| {
+                        layout
+                            .rows
+                            .into_iter()
+                            .find(|(choice, _)| *choice == index)
+                            .map(|(_, area)| area)
+                    })
+                    .unwrap_or_else(fallback);
+                let label = self
+                    .pi_model_shown(PiModelPlace::ChatSettings)
+                    .map_or_else(String::new, |shown| shown.row_label(index));
+                (label, "menu_item", area)
+            }
+            ClickTarget::CloseChatSettingsPiModels
+            | ClickTarget::ClosePickerPiModels => (
+                panel_text("settings.pi_model_outside").to_owned(),
+                "dismiss_area",
+                fallback(),
+            ),
+            ClickTarget::PickerPiModelToggle => (
+                self.pi_model_field_label(PiModelPlace::Picker),
+                "combobox",
+                self.picker_layout().pi_model_field.unwrap_or_else(fallback),
+            ),
+            ClickTarget::PickerPiModelChoice(index) => {
+                let label = self
+                    .pi_model_shown(PiModelPlace::Picker)
+                    .map_or_else(String::new, |shown| shown.row_label(index));
+                let area = self
+                    .picker_pi_model_list_layout()
+                    .and_then(|layout| {
+                        layout
+                            .rows
+                            .into_iter()
+                            .find(|(choice, _)| *choice == index)
+                            .map(|(_, area)| area)
+                    })
+                    .unwrap_or_else(fallback);
+                (label, "menu_item", area)
+            }
             ClickTarget::ChatSettingsCard => {
                 let area = self
                     .active_chat_settings_menu()
@@ -4908,6 +4967,9 @@ impl Mutator {
             ClickTarget::NewAppLocationItem(_) | ClickTarget::CloseNewAppLocations => {
                 widget_source!(Definition)
             }
+            ClickTarget::PickerPiModelToggle
+            | ClickTarget::PickerPiModelChoice(_)
+            | ClickTarget::ClosePickerPiModels => widget_source!(Definition),
             ClickTarget::NewAppTitleField => widget_source!(Definition),
             ClickTarget::NewAppDescriptionField => widget_source!(Definition),
             ClickTarget::NewAppInteractive => widget_source!(Definition),
@@ -4968,8 +5030,11 @@ impl Mutator {
             | ClickTarget::RemoveChatPath(_)
             | ClickTarget::KeepGoing(_)
             | ClickTarget::CoordinatorModel(_)
+            | ClickTarget::PiModelToggle
+            | ClickTarget::PiModelChoice(_)
             | ClickTarget::ChatSettingsCard
             | ClickTarget::CloseChatSettingsMenu
+            | ClickTarget::CloseChatSettingsPiModels
             | ClickTarget::AccountMenu(_)
             | ClickTarget::CloseAccountMenu => {
                 widget_source!(Definition)
@@ -5221,6 +5286,12 @@ impl Mutator {
         if let Some(target) = self.question_target_in(position, measured) {
             return Some(target);
         }
+        if let Some(layout) = self.chat_settings_pi_model_list_layout() {
+            return Some(match layout.row_at(position) {
+                Some(index) => ClickTarget::PiModelChoice(index),
+                None => ClickTarget::CloseChatSettingsPiModels,
+            });
+        }
         if let Some(menu) = self.active_chat_settings_menu() {
             let bar = crate::chat_settings_menu_layout(&menu, self.width, self.height).scrollbar;
             if bar.press(position).is_some() {
@@ -5251,6 +5322,7 @@ impl Mutator {
                     Some(crate::ChatSettingsItem::CoordinatorModel(choice)) => {
                         ClickTarget::CoordinatorModel(choice)
                     }
+                    Some(crate::ChatSettingsItem::PiModelToggle) => ClickTarget::PiModelToggle,
                     None if crate::chat_settings_menu_contains(
                         &menu,
                         position,
@@ -5417,6 +5489,12 @@ impl Mutator {
         }
         if let Some(menu) = self.active_account_menu() {
             return Some(account_menu_press(menu, position, self.width, self.height));
+        }
+        if let Some(layout) = self.picker_pi_model_list_layout() {
+            return Some(match layout.row_at(position) {
+                Some(index) => ClickTarget::PickerPiModelChoice(index),
+                None => ClickTarget::ClosePickerPiModels,
+            });
         }
         if let Some(layout) = self.new_app_location_list_layout() {
             return Some(match layout.row_at(position) {
@@ -5887,6 +5965,14 @@ impl Mutator {
                 }
             }
         }
+        if self.picker.is_some()
+            && self
+                .picker_layout()
+                .pi_model_field
+                .is_some_and(|field| field.contains(position.0, position.1))
+        {
+            return Some(ClickTarget::PickerPiModelToggle);
+        }
         click_target_for_usage(
             position,
             self.sidebar_width,
@@ -5914,13 +6000,70 @@ impl Mutator {
     /// New App form makes a taller card, so nothing may measure against the
     /// ordinary one while that form stands.
     pub(crate) fn picker_layout(&self) -> PickerLayout {
-        picker_layout(
+        let mut layout = picker_layout(
             self.sidebar_width,
             self.width,
             self.height,
             self.new_app.is_some(),
             &self.picker_grid(),
+        );
+        if !self.picker_offers_pi_model() {
+            layout.pi_model_field = None;
+        }
+        layout
+    }
+
+    /// A Pi model field's accessible name: what it is for and what it reads.
+    fn pi_model_field_label(&self, place: PiModelPlace) -> String {
+        let value = self
+            .pi_model_shown(place)
+            .map_or_else(String::new, |shown| shown.field_text());
+        crate::ui::view::panels_localization::format(
+            "settings.pi_model_value",
+            &[("value0", &value)],
         )
+    }
+
+    /// The open Pi model dropdown of the standing Settings card, floating
+    /// below its field instead of changing the card's height.
+    pub(crate) fn chat_settings_pi_model_list_layout(&self) -> Option<PiModelListLayout> {
+        let menu = self.active_chat_settings_menu()?;
+        let state = menu.pi_model_list?;
+        let shown = menu.shown.pi_model.as_ref()?;
+        let anchor = crate::chat_settings_menu_layout(&menu, self.width, self.height)
+            .pi_model?
+            .field;
+        Some(crate::pi_model_list_layout(
+            anchor,
+            shown.rows(),
+            state,
+            self.width,
+            self.height,
+        ))
+    }
+
+    /// The open Pi model dropdown inside the picker's Pi provider tile.
+    pub(crate) fn picker_pi_model_list_layout(&self) -> Option<PiModelListLayout> {
+        let state = self.picker_pi_model_list?;
+        let rows = self.picker_pi_model_shown()?.rows();
+        let anchor = self.picker_layout().pi_model_field?;
+        Some(crate::pi_model_list_layout(
+            anchor,
+            rows,
+            state,
+            self.width,
+            self.height,
+        ))
+    }
+
+    /// The Pi model dropdown row under the pointer, for hover highlighting.
+    pub(super) fn pi_model_list_item_at(&self, position: (f64, f64)) -> Option<usize> {
+        self.chat_settings_pi_model_list_layout()
+            .and_then(|layout| layout.row_at(position))
+            .or_else(|| {
+                self.picker_pi_model_list_layout()
+                    .and_then(|layout| layout.row_at(position))
+            })
     }
 
     pub(crate) fn new_app_location_list_layout(&self) -> Option<NewAppLocationListLayout> {
@@ -5938,16 +6081,15 @@ impl Mutator {
     }
 
     /// Offers currently enabled Settings providers plus security models; Flake hunt restricts to
-    /// single models because a repair runs on one.
+    /// the single models a repair can run on.
     pub(crate) fn picker_grid(&self) -> PickerGrid {
-        let grid = PickerGrid::offering_with_security(
-            &self.settings.enabled_providers,
-            self.security_offer,
-        );
         if self.flake_hunt_picker {
-            grid.without_mixed()
+            crate::repair_picker_grid(&self.settings.enabled_providers, self.security_offer)
         } else {
-            grid
+            PickerGrid::offering_with_security(
+                &self.settings.enabled_providers,
+                self.security_offer,
+            )
         }
     }
 
@@ -6833,6 +6975,10 @@ impl Mutator {
             new_app_location_item: self
                 .new_app_location_list_layout()
                 .and_then(|layout| layout.row_at(self.pointer_position?)),
+            pi_model_list_item: self
+                .pointer_position
+                .and_then(|position| self.pi_model_list_item_at(position)),
+            picker_pi_model_field_hovered: matches!(target, Some(ClickTarget::PickerPiModelToggle)),
             chat_settings_menu_item: self.active_chat_settings_menu().and_then(|menu| {
                 crate::chat_settings_menu_target(
                     &menu,

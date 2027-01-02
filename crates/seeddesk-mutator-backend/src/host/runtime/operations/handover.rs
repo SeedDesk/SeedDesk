@@ -1418,6 +1418,7 @@ mod tests {
             AgentClient::Codex(client) => client.process.startup_complete,
             AgentClient::Claude(client) => client.process.startup_complete,
             AgentClient::Gemini(client) => client.process.startup_complete,
+            AgentClient::Pi(client) => client.process.startup_complete,
         };
         assert!(replacement_startup_complete);
         assert!(

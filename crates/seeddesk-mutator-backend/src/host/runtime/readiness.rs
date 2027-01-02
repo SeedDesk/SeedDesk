@@ -381,6 +381,7 @@ pub struct Projection {
     background_overdue: bool,
     spend: crate::ChatSpend,
     flake_gate: Option<crate::FlakeGateWire>,
+    pi_models: Option<crate::ChatHostPiModelsWire>,
 }
 impl Projection {
     pub(super) fn active_gate_changed(&self, other: &Self) -> bool {
@@ -465,6 +466,7 @@ impl Projection {
                 .flake_gate
                 .as_ref()
                 .map(super::flake_gate::reported_progress),
+            pi_models: runtime.pi_models_wire(),
         }
     }
 }

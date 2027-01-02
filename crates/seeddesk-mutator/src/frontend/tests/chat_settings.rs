@@ -1,10 +1,12 @@
 //! Tests header Settings card (Subagents and Coordinator sections, whose widenings only the chat's
 //! own host writes); set SEEDDESK_APP_FRAME_DIR to save rendered PNG frames.
 
-use super::hosted::new_codex_chat;
+use super::hosted::{new_codex_chat, projection};
 use super::*;
 use crate::events::mpsc;
-use crate::frontend::headless::HeadlessMutator;
+use crate::frontend::headless::{HeadlessMutator, Lane, ProviderDoubles};
+use crate::frontend::pi_models::PiModelPlace;
+use crate::{ChatHostPiModelWire, PiModelShown, PiModelStanding};
 
 const CHAT: &str = "0000000000000000000000000000c0d1";
 
@@ -1412,4 +1414,735 @@ fn switching_a_hidden_folder_to_read_write_asks_and_requires_deliberate_confirma
     window.mutator.chats[index].chat.archived = true;
     window.mutator.reconcile_window_question();
     assert!(window.mutator.window_question.is_none());
+}
+
+fn pi_model() -> AgentModel {
+    AgentModel::first_offered(Backend::Pi)
+}
+
+fn pi_wire(id: &str, name: &str) -> ChatHostPiModelWire {
+    ChatHostPiModelWire {
+        provider: "seeddesk-local".to_owned(),
+        id: id.to_owned(),
+        name: name.to_owned(),
+    }
+}
+
+fn pi_shown(window: &HeadlessMutator) -> PiModelShown {
+    window
+        .mutator
+        .active_chat_settings_menu()
+        .expect("the Settings card stands")
+        .shown
+        .pi_model
+        .expect("a Pi chat's card always has its model section")
+}
+
+fn recorded_pi_model(window: &HeadlessMutator, identity: &str) -> Option<String> {
+    window
+        .mutator
+        .chat_store
+        .read_pi_model_setting(identity)
+        .unwrap()
+        .map(|setting| setting.id)
+}
+
+/// A window whose picker and Settings cards have the Pi double to ask.
+fn window_with_pi() -> HeadlessMutator {
+    let (temporary, repository) = test_repository_with_providers();
+    let executables = ProviderDoubles::prepare(&temporary.path().join("home"), &[Backend::Pi]);
+    let mut window = HeadlessMutator::open_with_guardian(temporary, repository);
+    window.mutator.executables = executables;
+    window.settle_filesystem();
+    window.focus();
+    window
+}
+
+fn press(window: &mut HeadlessMutator, keysym: Keysym) {
+    let text = (keysym == Keysym::space).then_some(" ");
+    window.press_key(keysym, text);
+}
+
+fn picker_list(window: &HeadlessMutator) -> Option<crate::PiModelListState> {
+    window.mutator.picker_pi_model_list
+}
+
+/// The section names the running Pi's model and choices; picking another asks
+/// the chat's host to switch Pi, with the pointer and with the keyboard alone.
+#[test]
+fn a_running_pi_switches_its_model_from_settings_through_the_host() {
+    seeddesk_test_seal::seal_test!();
+    let (mut window, index) = window_with_chat(ChatAgent::chosen(pi_model()));
+    window.focus();
+    window.attach_host(index);
+    window.mutator.chats[index].shared.owner_active = true;
+    let first = pi_wire("seeddesk-local-model", "SeedDesk Local Model");
+    let second = pi_wire("seeddesk-local-model-two", "SeedDesk Local Model Two");
+    window.mutator.chats[index].shared.pi_models = Some(crate::ChatHostPiModelsWire {
+        current: Some(first.clone()),
+        models: vec![first, second],
+    });
+    window.draw();
+    let asked = |window: &mut HeadlessMutator| {
+        std::iter::from_fn(|| window.host_request())
+            .map(|request| request.command)
+            .find(|command| matches!(command, ChatHostWireCommand::SetPiModel { .. }))
+    };
+    let switch = ChatHostWireCommand::SetPiModel {
+        provider: "seeddesk-local".to_owned(),
+        model_id: "seeddesk-local-model-two".to_owned(),
+    };
+
+    open_settings(&mut window);
+    assert_eq!(pi_shown(&window).standing, PiModelStanding::Running);
+    let card = layout(&window).card;
+    let section = layout(&window)
+        .pi_model
+        .expect("a Pi chat's Settings card offers the Pi model field");
+    assert!(window
+        .mutator
+        .chat_settings_pi_model_list_layout()
+        .is_none());
+    window.click_area(section.field);
+    assert_eq!(
+        layout(&window).card,
+        card,
+        "opening the list must not change the card's height"
+    );
+    let list = window
+        .mutator
+        .chat_settings_pi_model_list_layout()
+        .expect("the list hangs below its field");
+    assert_eq!(list.rows.len(), 2);
+    window.click_area(list.rows[1].1);
+    assert_eq!(asked(&mut window), Some(switch.clone()));
+    assert!(window
+        .mutator
+        .chat_settings_pi_model_list_layout()
+        .is_none());
+    window.keep_frame("pi-model-dropdown");
+
+    // Tab reaches the field first, Space opens its list, and the list takes
+    // the keys that would otherwise scroll the card or walk its controls.
+    press(&mut window, Keysym::Tab);
+    press(&mut window, Keysym::space);
+    let highlighted = |window: &HeadlessMutator| {
+        window
+            .mutator
+            .active_chat_settings_menu()
+            .expect("the card stays open")
+            .pi_model_list
+            .map(|list| list.highlighted)
+    };
+    assert_eq!(highlighted(&window), Some(0));
+    press(&mut window, Keysym::End);
+    assert_eq!(highlighted(&window), Some(1));
+    press(&mut window, Keysym::Home);
+    assert_eq!(highlighted(&window), Some(0));
+    press(&mut window, Keysym::Escape);
+    assert_eq!(highlighted(&window), None, "Escape puts only the list away");
+    press(&mut window, Keysym::space);
+    press(&mut window, Keysym::Down);
+    press(&mut window, Keysym::Return);
+    assert_eq!(asked(&mut window), Some(switch));
+}
+
+/// Settings on a chat Pi has not started in reads Pi's own list and records the
+/// choice; it starts neither the chat's host nor Pi.
+#[test]
+fn a_new_pi_chat_chooses_its_model_in_settings_and_nothing_starts() {
+    seeddesk_test_seal::seal_test!();
+    let mut window = window_with_pi();
+    let created = crate::tests_prelude::test_created_record_for_agent(
+        CHAT,
+        now_unix_ms(),
+        ChatAgent::chosen(pi_model()),
+    );
+    let index = window.store_recorded_chat(&created, &[]);
+    window.mutator.active_chat = Some(index);
+    window.draw();
+
+    open_settings(&mut window);
+    assert_eq!(pi_shown(&window).field_text(), "Reading Pi’s models…");
+    let reading = layout(&window);
+    window.finish(Lane::PiModels);
+    let listed = layout(&window);
+    assert_eq!(
+        (reading.card, reading.keep_going_switch, reading.switch),
+        (listed.card, listed.keep_going_switch, listed.switch),
+        "the list arriving moves nothing on the card"
+    );
+    assert_eq!(pi_shown(&window).field_text(), "Pi default");
+    assert_eq!(
+        pi_shown(&window).explanation(),
+        "Changes this chat’s model. Pi starts on it with your first message."
+    );
+
+    let field = listed.pi_model.unwrap().field;
+    window.click_area(field);
+    let list = window
+        .mutator
+        .chat_settings_pi_model_list_layout()
+        .expect("the list hangs below its field");
+    assert_eq!(list.rows.len(), 3, "Pi's default and its two models");
+    window.click_area(list.rows[2].1);
+    window.settle_filesystem();
+    assert_eq!(
+        recorded_pi_model(&window, CHAT).as_deref(),
+        Some("seeddesk-local-model-two")
+    );
+    let (width, height) = (window.mutator.width as i32, window.mutator.height as i32);
+    assert_eq!(
+        window
+            .mutator
+            .widget_target_geometry(ClickTarget::PiModelToggle, (0.0, 0.0), width, height)
+            .0,
+        "Pi model: seeddesk-local-model-two · seeddesk-local"
+    );
+
+    // Another opening shows the recorded choice, and the default can be taken
+    // back.
+    window.mutator.close_chat_settings_menu();
+    open_settings(&mut window);
+    window.finish(Lane::PiModels);
+    assert_eq!(pi_shown(&window).selected_row(), Some(2));
+    window.click_area(field);
+    press(&mut window, Keysym::Home);
+    press(&mut window, Keysym::Return);
+    window.settle_filesystem();
+    assert_eq!(recorded_pi_model(&window, CHAT), None);
+
+    assert!(window.guardian_request().is_none(), "no host was started");
+    assert!(window.host_request().is_none());
+    assert!(!window.mutator.chats[index].shared.host_start_pending);
+}
+
+/// A Pi that answered here and is not running now has nobody to ask.
+#[test]
+fn a_pi_chat_at_rest_says_when_its_model_can_be_changed() {
+    seeddesk_test_seal::seal_test!();
+    let (mut window, index) = window_with_chat(ChatAgent::chosen(pi_model()));
+    window.mutator.chats[index].chat.core.has_agent_input_ever = true;
+    window.mutator.chats[index].chat.core.has_answered_ever = true;
+    open_settings(&mut window);
+    let shown = pi_shown(&window);
+    assert_eq!(shown.standing, PiModelStanding::NotRunning);
+    assert_eq!(
+        shown.explanation(),
+        "Send a message to start Pi; then you can change this chat’s model here."
+    );
+    let field = layout(&window).pi_model.unwrap().field;
+    window.click_area(field);
+    assert!(window
+        .mutator
+        .chat_settings_pi_model_list_layout()
+        .is_none());
+    assert!(window.host_request().is_none());
+}
+
+/// Both places say plainly that Pi's models are being read, could not be read,
+/// or are none, and a press on the field asks Pi again.
+#[test]
+fn a_failed_or_empty_pi_model_list_is_explained_and_can_be_read_again() {
+    seeddesk_test_seal::seal_test!();
+    // The window's providers are not installed, so listing them fails.
+    let (mut window, _) = window_with_chat(ChatAgent::chosen(pi_model()));
+    open_settings(&mut window);
+    window.finish(Lane::PiModels);
+    assert_eq!(
+        pi_shown(&window).field_text(),
+        "Pi’s models could not be read"
+    );
+    assert_eq!(
+        pi_shown(&window).explanation(),
+        "Pi could not list its models. Press the field to try again."
+    );
+    let field = layout(&window).pi_model.unwrap().field;
+    window.click_area(field);
+    assert!(window
+        .mutator
+        .chat_settings_pi_model_list_layout()
+        .is_none());
+    assert_eq!(pi_shown(&window).field_text(), "Reading Pi’s models…");
+    window.finish(Lane::PiModels);
+    assert_eq!(
+        pi_shown(&window).field_text(),
+        "Pi’s models could not be read"
+    );
+
+    window.mutator.adopt_pi_models(Ok(Vec::new()));
+    assert_eq!(pi_shown(&window).field_text(), "Pi offers no models");
+    window.mutator.close_chat_settings_menu();
+    window.mutator.open_picker();
+    let picker = |window: &HeadlessMutator| {
+        window
+            .mutator
+            .pi_model_shown(PiModelPlace::Picker)
+            .expect("the picker's Pi tile carries its model field")
+    };
+    assert_eq!(picker(&window).field_text(), "Reading Pi’s models…");
+    window.finish(Lane::PiModels);
+    assert_eq!(
+        picker(&window).field_text(),
+        "Pi’s models could not be read"
+    );
+    window.draw();
+    window.keep_frame("pi-models-unreadable");
+
+    // A list read earlier outlives a later reading that fails.
+    window
+        .mutator
+        .adopt_pi_models(Ok(vec![pi_wire("one", "One")]));
+    window.mutator.read_pi_models();
+    window.finish(Lane::PiModels);
+    assert_eq!(picker(&window).rows(), 2);
+    assert_eq!(picker(&window).field_text(), "Pi default");
+}
+
+/// On a real host and Pi double, the model chosen in Settings before the first
+/// message starts Pi, and a later choice switches the Pi that runs then.
+#[test]
+fn a_hosted_new_pi_chat_starts_on_the_model_chosen_in_settings() {
+    seeddesk_test_seal::seal_test!();
+    let (temporary, repository) = test_repository_with_providers();
+    let mut headless = HeadlessMutator::open_hosted_with(temporary, repository, &[Backend::Pi]);
+    headless.focus();
+    headless.click_area(crate::new_chat_button_area(headless.mutator.sidebar_width));
+    headless.settle_filesystem();
+    let pi_choice = headless
+        .mutator
+        .picker_layout()
+        .options
+        .into_iter()
+        .find(|(choice, _)| *choice == PickerChoice::Single(pi_model()))
+        .expect("the picker offers Pi")
+        .1;
+    headless.click_area(pi_choice);
+    headless.run_until("the new Pi chat to be saved", new_pi_chat_is_saved);
+    let index = headless.mutator.active_chat.expect("the Pi chat is open");
+    let identity = headless.mutator.chats[index].identity().to_owned();
+
+    open_settings(&mut headless);
+    headless.run_until("Pi's own model list", |headless| {
+        pi_shown(headless).rows() == 3
+    });
+    headless
+        .mutator
+        .choose_pi_model(PiModelPlace::ChatSettings, 2);
+    headless.run_until("the choice to be recorded", |headless| {
+        pi_shown(headless).selected_row() == Some(2)
+    });
+    let shared = &headless.mutator.chats[index].shared;
+    assert!(
+        shared.host.is_none() && !shared.host_start_pending,
+        "choosing a model starts nothing"
+    );
+    assert_eq!(pi_commands(&headless), Vec::<serde_json::Value>::new());
+
+    headless.mutator.close_chat_settings_menu();
+    send_first_message(&mut headless, &identity, index);
+    let commands = pi_commands(&headless);
+    assert_eq!(
+        started_pi_model(&commands),
+        ("seeddesk-local", "seeddesk-local-model-two")
+    );
+    assert!(
+        !commands
+            .iter()
+            .any(|command| command["type"] == "set_model"),
+        "Pi starts directly on the chosen model: {commands:?}"
+    );
+
+    // Pi answered, so its own session keeps the model from here on.
+    open_settings(&mut headless);
+    headless.run_until("the running Pi's models", |headless| {
+        pi_shown(headless).standing == PiModelStanding::Running
+    });
+    headless
+        .mutator
+        .choose_pi_model(PiModelPlace::ChatSettings, 0);
+    headless.run_until("Pi to confirm the chosen model", |headless| {
+        pi_shown(headless)
+            .model
+            .is_some_and(|model| model.id == "seeddesk-local-model")
+    });
+    assert!(pi_commands(&headless)
+        .iter()
+        .any(|command| command["type"] == "set_model"
+            && command["modelId"] == "seeddesk-local-model"));
+    assert_eq!(
+        recorded_pi_model(&headless, &identity).as_deref(),
+        Some("seeddesk-local-model-two")
+    );
+}
+
+fn new_pi_chat_is_saved(headless: &mut HeadlessMutator) -> bool {
+    headless.mutator.active_chat.is_some_and(|index| {
+        headless.mutator.chats[index].chat.agent == ChatAgent::chosen(pi_model())
+            && !headless.mutator.chats[index].shared.liveness.is_settling()
+            && headless.mutator.workers.filesystem.is_idle()
+    })
+}
+
+/// Everything the Pi double was started with and told, oldest first.
+fn pi_commands(headless: &HeadlessMutator) -> Vec<serde_json::Value> {
+    headless
+        .hosted()
+        .provider_input_log_of(Backend::Pi)
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+/// The provider and model Pi's command line named.
+fn started_pi_model(commands: &[serde_json::Value]) -> (&str, &str) {
+    let arguments = commands
+        .iter()
+        .find(|command| command["type"] == "startup")
+        .expect("Pi recorded its startup arguments")["arguments"]
+        .as_array()
+        .expect("startup arguments are a list")
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect::<Vec<_>>();
+    let value = |name: &str| {
+        let at = arguments
+            .iter()
+            .position(|argument| *argument == name)
+            .unwrap_or_else(|| panic!("Pi was started without {name}: {arguments:?}"));
+        arguments[at + 1]
+    };
+    (value("--provider"), value("--model"))
+}
+
+fn send_first_message(headless: &mut HeadlessMutator, identity: &str, index: usize) {
+    headless.draw();
+    headless.focus();
+    let field = crate::message_field_area(
+        headless.mutator.sidebar_width,
+        headless.mutator.width as i32,
+        headless.mutator.height as i32,
+        headless.mutator.field_rows(),
+    );
+    headless.click_area(field);
+    headless.type_text("Fresh");
+    headless.press_key(Keysym::Return, None);
+    headless.settle_filesystem();
+    headless.press_key(Keysym::Return, None);
+    headless.run_until("the first Pi answer", |headless| {
+        projection(headless, identity)
+            .iter()
+            .any(|(speaker, text)| *speaker == Speaker::Agent && text == "Hello from fake Pi")
+            && !headless.mutator.chats[index].agent_is_running()
+    });
+}
+
+fn pi_tile(window: &HeadlessMutator) -> Area {
+    window
+        .mutator
+        .picker_layout()
+        .options
+        .into_iter()
+        .find(|(choice, _)| *choice == PickerChoice::Single(pi_model()))
+        .expect("the picker offers Pi")
+        .1
+}
+
+/// The New Chat and New App pickers share one provider card. Choosing a model in
+/// its Pi tile chooses Pi, for that chat and for no later one.
+#[test]
+fn a_model_chosen_in_a_picker_makes_a_pi_chat_on_it_and_goes_no_further() {
+    seeddesk_test_seal::seal_test!();
+    let mut window = window_with_pi();
+    window.click_area(crate::new_chat_button_area(window.mutator.sidebar_width));
+    assert!(
+        window.mutator.workers.filesystem.is_idle(),
+        "listing Pi's models keeps nothing else waiting"
+    );
+    window.finish(Lane::PiModels);
+    let tile = pi_tile(&window);
+    let field = window
+        .mutator
+        .picker_layout()
+        .pi_model_field
+        .expect("the Pi tile carries a model field");
+    assert!(
+        field.x >= tile.x
+            && field.y >= tile.y
+            && field.x + field.width <= tile.x + tile.width
+            && field.y + field.height <= tile.y + tile.height,
+        "the model field stands inside the Pi tile: {field:?} in {tile:?}"
+    );
+    let pi = Some(PickerChoice::Single(pi_model()));
+    assert_ne!(window.mutator.picker, pi);
+    window.click_area(field);
+    let list = window
+        .mutator
+        .picker_pi_model_list_layout()
+        .expect("the list hangs below its field");
+    assert_eq!(list.rows.len(), 3, "Pi's default and its two models");
+    window.click_area(list.rows[2].1);
+    assert_eq!(window.mutator.picker, pi, "the model's choice is Pi's too");
+    assert_eq!(picker_list(&window), None);
+    press(&mut window, Keysym::Return);
+    window.settle_filesystem();
+    let new_chat = window.mutator.active_chat.expect("the new Pi chat opened");
+    let identity = window.mutator.chats[new_chat].identity().to_owned();
+    assert_eq!(
+        window.mutator.chats[new_chat].chat.agent,
+        ChatAgent::chosen(pi_model())
+    );
+    assert_eq!(
+        recorded_pi_model(&window, &identity).as_deref(),
+        Some("seeddesk-local-model-two")
+    );
+
+    // New App starts from Pi's default again, and Create follows the list
+    // without a press on any tile.
+    window.click_area(crate::new_app_button_area(window.mutator.sidebar_width));
+    window.settle_filesystem();
+    window.finish(Lane::PiModels);
+    assert_eq!(window.mutator.picker_pi_model, None);
+    assert_ne!(window.mutator.picker, pi);
+    let layout = window.mutator.picker_layout();
+    let form = layout.form.expect("the New App form stands");
+    window.click_area(form.title);
+    window.type_text("Focus timer");
+    window.click_area(form.description);
+    window.type_text("Count down and ring once.");
+    window.click_area(layout.pi_model_field.unwrap());
+    let list = window.mutator.picker_pi_model_list_layout().unwrap();
+    window.click_area(list.rows[1].1);
+    window.click_area(form.create);
+    window.settle_filesystem();
+    window.settle_filesystem();
+    let app_chat = window.mutator.active_chat.expect("the new app chat opened");
+    let identity = window.mutator.chats[app_chat].identity().to_owned();
+    assert_eq!(
+        window.mutator.chats[app_chat].chat.agent,
+        ChatAgent::chosen(pi_model())
+    );
+    assert_eq!(
+        recorded_pi_model(&window, &identity).as_deref(),
+        Some("seeddesk-local-model")
+    );
+
+    // An ordinary press on the tile now makes a chat on Pi's default.
+    window.mutator.open_picker();
+    window.finish(Lane::PiModels);
+    window.click((f64::from(tile.x + tile.width / 2), f64::from(tile.y + 10)));
+    window.settle_filesystem();
+    let plain = window.mutator.active_chat.unwrap();
+    let identity = window.mutator.chats[plain].identity().to_owned();
+    assert_ne!(plain, app_chat);
+    assert_eq!(recorded_pi_model(&window, &identity), None);
+}
+
+#[test]
+fn the_pickers_pi_model_is_chosen_with_the_keyboard_alone() {
+    seeddesk_test_seal::seal_test!();
+    let mut window = window_with_pi();
+    let pi = Some(PickerChoice::Single(pi_model()));
+    window.mutator.open_picker();
+    window.finish(Lane::PiModels);
+    let highlighted = |window: &HeadlessMutator| picker_list(window).map(|list| list.highlighted);
+
+    press(&mut window, Keysym::Tab);
+    assert!(window.mutator.picker_pi_field_focused());
+    assert_eq!(window.mutator.picker, pi, "Enter would start what is lit");
+    press(&mut window, Keysym::space);
+    assert_eq!(highlighted(&window), Some(0));
+    press(&mut window, Keysym::Down);
+    assert_eq!(highlighted(&window), Some(1));
+    press(&mut window, Keysym::End);
+    assert_eq!(highlighted(&window), Some(2));
+    press(&mut window, Keysym::Home);
+    assert_eq!(highlighted(&window), Some(0));
+    assert_eq!(window.mutator.picker, pi, "no key reached the tiles behind");
+    press(&mut window, Keysym::Escape);
+    assert_eq!(highlighted(&window), None);
+    assert!(
+        window.mutator.picker.is_some(),
+        "Escape puts only the list away"
+    );
+    press(&mut window, Keysym::space);
+    press(&mut window, Keysym::End);
+    press(&mut window, Keysym::Return);
+    assert_eq!(highlighted(&window), None);
+    assert!(
+        window.mutator.picker.is_some(),
+        "Enter in the list only chooses"
+    );
+    press(&mut window, Keysym::Return);
+    window.settle_filesystem();
+    let chat = window.mutator.active_chat.expect("Enter started the chat");
+    let identity = window.mutator.chats[chat].identity().to_owned();
+    assert_eq!(
+        recorded_pi_model(&window, &identity).as_deref(),
+        Some("seeddesk-local-model-two")
+    );
+
+    // In New App the field follows the tiles in the form's own Tab order, and
+    // passing it changes nothing.
+    window.mutator.open_new_app_picker();
+    window.settle_filesystem();
+    window.finish(Lane::PiModels);
+    let first = window.mutator.picker;
+    assert_ne!(first, pi);
+    window.type_text("Focus timer");
+    press(&mut window, Keysym::Tab);
+    window.type_text("Count down and ring once.");
+    press(&mut window, Keysym::Tab);
+    press(&mut window, Keysym::Tab);
+    assert!(!window.mutator.picker_pi_field_focused());
+    press(&mut window, Keysym::Tab);
+    assert!(window.mutator.picker_pi_field_focused());
+    press(&mut window, Keysym::Tab);
+    assert!(!window.mutator.picker_pi_field_focused());
+    press(&mut window, Keysym::ISO_Left_Tab);
+    assert!(window.mutator.picker_pi_field_focused());
+    assert_eq!(window.mutator.picker, first);
+    press(&mut window, Keysym::space);
+    press(&mut window, Keysym::Down);
+    press(&mut window, Keysym::Return);
+    assert_eq!(window.mutator.picker, pi);
+    press(&mut window, Keysym::Return);
+    window.settle_filesystem();
+    window.settle_filesystem();
+    let app = window.mutator.active_chat.expect("Enter created the app");
+    assert_ne!(app, chat);
+    let identity = window.mutator.chats[app].identity().to_owned();
+    assert_eq!(
+        recorded_pi_model(&window, &identity).as_deref(),
+        Some("seeddesk-local-model")
+    );
+}
+
+#[test]
+fn a_long_pi_model_list_scrolls_with_the_keyboards_highlight() {
+    seeddesk_test_seal::seal_test!();
+    let mut window = window_with_pi();
+    window.mutator.open_picker();
+    window.finish(Lane::PiModels);
+    let many = (0..90)
+        .map(|number| pi_wire(&format!("model-{number}"), ""))
+        .collect::<Vec<_>>();
+    window.mutator.adopt_pi_models(Ok(many));
+    press(&mut window, Keysym::Tab);
+    press(&mut window, Keysym::space);
+    let shown = |window: &HeadlessMutator| {
+        let rows = window.mutator.picker_pi_model_list_layout().unwrap().rows;
+        (rows.first().unwrap().0, rows.last().unwrap().0)
+    };
+    let (first, last) = shown(&window);
+    assert!(first == 0 && last < 90, "the window clips the list");
+    press(&mut window, Keysym::End);
+    assert_eq!(shown(&window).1, 90);
+    press(&mut window, Keysym::Home);
+    assert_eq!(shown(&window), (first, last));
+}
+
+/// A chat another path makes, a fleet's model and a hunt's repair have no place
+/// for the choice, so the field does not stand there.
+#[test]
+fn only_pickers_that_keep_a_pi_model_offer_one() {
+    seeddesk_test_seal::seal_test!();
+    let mut window = window_with_pi();
+    let offered = |window: &HeadlessMutator| {
+        (
+            window.mutator.picker_layout().pi_model_field.is_some(),
+            window.mutator.picker_pi_model_shown().is_some(),
+        )
+    };
+    window.mutator.open_picker();
+    window.finish(Lane::PiModels);
+    assert_eq!(offered(&window), (true, true));
+    window.mutator.fleet_target = Some(CHAT.to_owned());
+    assert_eq!(offered(&window), (false, false));
+    window.mutator.close_picker();
+    window.mutator.open_duplicate_picker(CHAT.to_owned());
+    assert_eq!(offered(&window), (false, false));
+    press(&mut window, Keysym::Tab);
+    assert!(!window.mutator.picker_pi_field_focused());
+    window.mutator.close_picker();
+}
+
+#[test]
+fn a_wishlist_chat_keeps_the_pi_model_chosen_for_it() {
+    use crate::harness_wishlist::{Contributor, WishlistStore};
+    seeddesk_test_seal::seal_test!();
+    let mut window = window_with_pi();
+    let store = WishlistStore::open(&window.mutator.chat_store.shared_state_directory).unwrap();
+    let entry = store
+        .add(
+            Contributor::chat(&"a".repeat(32)),
+            "A",
+            "Gap A",
+            "Keep A",
+            "Help A",
+        )
+        .unwrap();
+    window.mutator.open_picker();
+    window.mutator.wishlist_picker_entry = Some(entry.id);
+    window.finish(Lane::PiModels);
+    window.mutator.choose_pi_model(PiModelPlace::Picker, 2);
+    press(&mut window, Keysym::Return);
+    window.settle_filesystem();
+    let chat = window
+        .mutator
+        .active_chat
+        .expect("the wishlist chat opened");
+    let identity = window.mutator.chats[chat].identity().to_owned();
+    assert_eq!(
+        window.mutator.chats[chat].chat.agent,
+        ChatAgent::chosen(pi_model())
+    );
+    assert_eq!(
+        recorded_pi_model(&window, &identity).as_deref(),
+        Some("seeddesk-local-model-two")
+    );
+}
+
+/// On a real host and Pi double, the model picked in the New Chat picker starts
+/// the new chat's Pi session; the first prompt reaches that model without a
+/// later switch.
+#[test]
+fn a_hosted_new_pi_chat_uses_the_picker_model_for_its_first_message() {
+    seeddesk_test_seal::seal_test!();
+    let (temporary, repository) = test_repository_with_providers();
+    let mut headless = HeadlessMutator::open_hosted_with(temporary, repository, &[Backend::Pi]);
+    headless.focus();
+    headless.click_area(crate::new_chat_button_area(headless.mutator.sidebar_width));
+    headless.run_until("the picker to read Pi's models", |headless| {
+        headless.mutator.pi_models.models.len() == 2
+    });
+    let tile = pi_tile(&headless);
+    let field = headless
+        .mutator
+        .picker_layout()
+        .pi_model_field
+        .expect("the Pi tile carries a model field");
+    headless.click_area(field);
+    let list = headless
+        .mutator
+        .picker_pi_model_list_layout()
+        .expect("the list hangs below its field");
+    assert_eq!(list.rows.len(), 3);
+    headless.click_area(list.rows[2].1);
+    headless.click((f64::from(tile.x + tile.width / 2), f64::from(tile.y + 10)));
+    headless.run_until("the new Pi chat to be saved", new_pi_chat_is_saved);
+    let index = headless.mutator.active_chat.expect("the Pi chat is open");
+    let identity = headless.mutator.chats[index].identity().to_owned();
+    send_first_message(&mut headless, &identity, index);
+    let commands = pi_commands(&headless);
+    assert_eq!(
+        started_pi_model(&commands),
+        ("seeddesk-local", "seeddesk-local-model-two")
+    );
+    assert!(
+        !commands
+            .iter()
+            .any(|command| command["type"] == "set_model"),
+        "the new chat starts directly on the chosen model: {commands:?}"
+    );
 }

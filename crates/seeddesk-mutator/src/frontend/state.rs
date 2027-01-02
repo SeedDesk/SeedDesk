@@ -708,6 +708,11 @@ pub(super) struct FrontendWorkers {
     pub(super) active_generation: ActiveGenerationProbe,
     pub(super) active_generation_sender: Sender<ActiveGenerationProbeResult>,
     pub(super) active_generation_receiver: Receiver<ActiveGenerationProbeResult>,
+    /// Pi's own model listing, one at a time on a thread of its own: the
+    /// command may take many seconds, and no save waits behind it.
+    pub(super) pi_models_sender: Sender<super::pi_models::PiModelsRead>,
+    pub(super) pi_models_receiver: Receiver<super::pi_models::PiModelsRead>,
+    pub(super) pi_models_pending: bool,
     pub(super) paste_sender: Sender<ClipboardPaste>,
     pub(super) paste_receiver: Receiver<ClipboardPaste>,
     pub(super) file_drop_sender: SyncSender<FileDropTransfer>,
@@ -1103,6 +1108,17 @@ pub(crate) struct Mutator {
     /// order is stored once that press ends.
     pub(super) deferred_chat_order_store: bool,
     pub(crate) picker: Option<PickerChoice>,
+    /// The chat models Pi lists, for the picker and the Settings card of a chat
+    /// Pi has not started in. Kept for the window's life and read again in the
+    /// background whenever one of the two opens.
+    pub(crate) pi_models: crate::PiModelListing,
+    /// The Pi model chosen in the standing picker, or `None` for Pi's own
+    /// default. It goes with the picker: no later chat takes it over.
+    pub(crate) picker_pi_model: Option<crate::ChatHostPiModelWire>,
+    /// The list open under the picker's Pi model field.
+    pub(crate) picker_pi_model_list: Option<crate::PiModelListState>,
+    /// Whether Tab last went to that field (`picker_pi_field_focused`).
+    pub(super) picker_pi_field_focus: bool,
     /// The security models every model chooser in this window offers, held
     /// still while one of them is in use (`frontend::security_models`).
     pub(crate) security_offer: crate::SecurityOffer,
@@ -1234,6 +1250,8 @@ pub(crate) struct Mutator {
     /// sorted: the open chat, or every chat of a selection of several.
     pub(crate) chat_settings_menu: Option<Vec<String>>,
     pub(crate) chat_settings_scroll: i32,
+    /// The list open under the standing Settings card's Pi model field.
+    pub(crate) chat_settings_pi_model_list: Option<crate::PiModelListState>,
     /// The protected two-answer confirmation card standing over the window,
     /// while one does: either an archive confirmation or a path-write
     /// confirmation. Until it is answered nothing has been changed.

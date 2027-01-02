@@ -670,49 +670,6 @@ class PolicyTests(unittest.TestCase):
         env_probe.name_job_devices({}, environment)
         self.assertEqual(environment, {})
 
-    def test_pasta_in_a_loopback_network_is_absent_only_when_it_finds_no_way_outside(self):
-        calls = []
-
-        def answering(returncode, said, *, timeout=False):
-            def run(argv, **options):
-                calls.append((argv, options))
-                if timeout:
-                    raise subprocess.TimeoutExpired(argv, options["timeout"])
-                return subprocess.CompletedProcess(argv, returncode, "", said)
-            return run
-
-        refusal = ("No routable interface for IPv4: IPv4 is disabled\n"
-                   "No routable interface for IPv6: IPv6 is disabled\nExternal interface not usable\n")
-        with mock.patch.object(os, "access", return_value=True):
-            # The refusal a sealed test meets: no interface to reach outside.
-            state = probes.read_pasta_loopback_network({}, run=answering(1, refusal))
-            self.assertFalse(state["available"])
-            self.assertIn("no interface to reach outside", state["reason"])
-            argv, options = calls[-1]
-            # Loopback alone, and everything pasta starts ends with it.
-            self.assertEqual(argv[:9], ["unshare", "--user", "--map-root-user", "--net", "--pid",
-                                        "--fork", "--kill-child", "--mount-proc", "--"])
-            self.assertEqual(argv[9:], [probes.PASTA, "--quiet", "--config-net", "--", "true"])
-            self.assertFalse(options["check"])
-            # Past that check pasta is available, whatever it does next here,
-            # and a pasta that keeps running did not refuse.
-            for run in (answering(0, ""),
-                        answering(1, "Failed to open() /dev/net/tun: No such file or directory\n"),
-                        answering(0, "", timeout=True)):
-                self.assertEqual(probes.read_pasta_loopback_network({}, run=run), {"available": True})
-            # Namespaces that cannot be made are a broken host, not an absence.
-            state = probes.read_pasta_loopback_network(
-                {}, run=answering(1, "unshare: unshare failed: Operation not permitted\n"))
-            self.assertIn("could not be made", state["broken"])
-        with mock.patch.object(os, "access", return_value=False):
-            calls.clear()
-            state = probes.read_pasta_loopback_network({}, run=answering(0, ""))
-            self.assertEqual(state, {"available": False, "reason": f"{probes.PASTA} is not installed"})
-            self.assertEqual(calls, [])
-        probes.validate({"kind": "pasta-loopback-network"})
-        with self.assertRaises(ValueError):
-            probes.validate({"kind": "pasta-loopback-network", "path": probes.PASTA})
-
     def test_vulkan_manifest_fixture_locations_and_loader_alias(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
